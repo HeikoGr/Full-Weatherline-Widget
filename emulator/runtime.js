@@ -1360,9 +1360,11 @@ async function renderWidgetToHtml(widget, options) {
       color: rgba(255, 255, 255, 0.62);
     }
 
+    /* Fixed height like on iOS: content that is too tall gets cut off and is visible
+       as a problem in the preview instead of silently growing the frame. */
     .widget-frame {
       width: ${familySize.width}px;
-      min-height: ${familySize.height}px;
+      height: ${familySize.height}px;
       border-radius: 30px; /* measured on an iPhone home screen screenshot */
       padding: 0;
       border: 1px solid var(--frame);

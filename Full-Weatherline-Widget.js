@@ -212,7 +212,8 @@ const diagramSettings = {
   },
 }
 
-let drawContext = createDiagramContext()
+// Created fresh for every chart in createDiagramStack().
+let drawContext = null
 
 /*
  * LAYOUT
@@ -309,7 +310,9 @@ const itemsMedium = [
     column,        center,     space,
     column,        right,  nowcast,
 
-  row(122),
+  // Shorter chart: the medium widget is only about 164 pt high. The canvas is cut
+  // below the hour labels (see getDiagramCanvasHeight), so the chart keeps its width.
+  row(114),
     column,   center,   drawdiagram,
 ]
 
@@ -2182,14 +2185,16 @@ function renderHourlyDiagram(column, model) {
     )
   }
 
-  drawLine(
-    0,
-    diagramSettings.shared.bottomRuleY,
-    diagramSettings.canvas.width,
-    diagramSettings.shared.bottomRuleY,
-    1,
-    linecolor
-  )
+  if (hasBottomRule()) {
+    drawLine(
+      0,
+      diagramSettings.shared.bottomRuleY,
+      diagramSettings.canvas.width,
+      diagramSettings.shared.bottomRuleY,
+      1,
+      linecolor
+    )
+  }
   diagramStack.addImage(drawContext.getImage())
 }
 
@@ -2349,14 +2354,16 @@ function renderDailyDiagram(column, model) {
     )
   }
 
-  drawLine(
-    0,
-    diagramSettings.shared.bottomRuleY,
-    diagramSettings.canvas.width,
-    diagramSettings.shared.bottomRuleY,
-    1,
-    linecolor
-  )
+  if (hasBottomRule()) {
+    drawLine(
+      0,
+      diagramSettings.shared.bottomRuleY,
+      diagramSettings.canvas.width,
+      diagramSettings.shared.bottomRuleY,
+      1,
+      linecolor
+    )
+  }
   diagramStack.addImage(drawContext.getImage())
 }
 
@@ -2366,9 +2373,20 @@ function renderDailyDiagram(column, model) {
  * ===================================
  */
 
+// In the medium widget the canvas ends right below the hour labels and the bottom
+// line is left out. Otherwise the chart is too tall and the line runs into the
+// rounded bottom corners.
+function getDiagramCanvasHeight() {
+  return widgetFamily === "medium" ? 230 : diagramSettings.canvas.height
+}
+
+function hasBottomRule() {
+  return diagramSettings.shared.bottomRuleY < getDiagramCanvasHeight()
+}
+
 function createDiagramContext() {
   let context = new DrawContext()
-  context.size = new Size(diagramSettings.canvas.width, diagramSettings.canvas.height)
+  context.size = new Size(diagramSettings.canvas.width, getDiagramCanvasHeight())
   context.opaque = false
   context.setTextAlignedCenter()
   return context
