@@ -4,25 +4,23 @@ const path = require("path")
 const vm = require("vm")
 
 const { createCanvas, GlobalFonts } = require("@napi-rs/canvas")
+const { buildMockOpenWeather, buildMockOpenMeteo, buildMockDwdAlerts } = require("./mock-weather")
 
 const rootDir = path.resolve(__dirname, "..")
 const lucideFontPath = path.join(rootDir, "node_modules", "lucide-static", "font", "lucide.ttf")
-const openSansRegularFontPath = path.join(
-  rootDir,
-  "node_modules",
-  "@fontsource",
-  "open-sans",
-  "files",
-  "open-sans-latin-400-normal.woff"
-)
-const openSansBoldFontPath = path.join(
-  rootDir,
-  "node_modules",
-  "@fontsource",
-  "open-sans",
-  "files",
-  "open-sans-latin-700-normal.woff"
-)
+// Text font for the emulator: Inter, a free font that is very close to Apple's
+// SF Pro (same proportions, similar width). SF Pro itself may not be shipped in a
+// public repository. In the HTML preview, Apple devices use the real system font.
+const INTER_WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 900]
+const interFontPath = (weight) =>
+  path.join(
+    rootDir,
+    "node_modules",
+    "@fontsource",
+    "inter",
+    "files",
+    `inter-latin-${weight}-normal.woff`
+  )
 const lucideCodepointsPath = path.join(
   rootDir,
   "node_modules",
@@ -32,6 +30,7 @@ const lucideCodepointsPath = path.join(
 )
 let lucideFontRegistered = false
 let emulatorTextFontsRegistered = false
+let interFontFaceCss = null
 let lucideCodepoints = null
 
 const DEFAULT_DRAW_CONTEXT_SCALE = 2
@@ -40,7 +39,100 @@ const DEFAULT_WIDGET_SIZES = {
   large: { width: 360, height: 379 },
   medium: { width: 360, height: 170 },
   small: { width: 170, height: 170 },
+  extraLarge: { width: 748, height: 356 },
+  accessoryCircular: { width: 76, height: 76 },
+  accessoryRectangular: { width: 160, height: 72 },
+  accessoryInline: { width: 248, height: 26 },
 }
+
+// Widget sizes in points per screen size (portrait), from Apple's Human Interface
+// Guidelines. Choose one with "device" in emulator.config.json.
+// "402x874" (iPhone 16 Pro / 17 Pro / 17) is not in Apple's table; its large size was
+// measured from a home screen screenshot, medium and small are scaled from that, and
+// the lock screen sizes are taken from the next smaller iPhone (393x852).
+// iPads have no lock screen widgets in this table, but the extra large size.
+const DEVICE_WIDGET_SIZES = {
+  "440x956": iphone([170, 170], [364, 170], [364, 382], [76, 76], [172, 76], [257, 26]),
+  "430x932": iphone([170, 170], [364, 170], [364, 382], [76, 76], [172, 76], [257, 26]),
+  "428x926": iphone([170, 170], [364, 170], [364, 382], [76, 76], [172, 76], [257, 26]),
+  "414x896": iphone([169, 169], [360, 169], [360, 379], [76, 76], [160, 72], [248, 26]),
+  "402x874": iphone([164, 164], [350, 164], [350, 366], [72, 72], [160, 72], [234, 26]),
+  "393x852": iphone([158, 158], [338, 158], [338, 354], [72, 72], [160, 72], [234, 26]),
+  "390x844": iphone([158, 158], [338, 158], [338, 354], [72, 72], [160, 72], [234, 26]),
+  "375x812": iphone([155, 155], [329, 155], [329, 345], [72, 72], [157, 72], [225, 26]),
+  // iPads
+  "1024x1366": ipad(160, 356, 748), // iPad Pro 12.9"
+  "1032x1376": ipad(160, 356, 748), // iPad Pro 13" (M4), not in Apple's table, assumed like 12.9"
+  "834x1194": ipad(136, 300, 628), // iPad Pro 11"
+  "820x1180": ipad(136, 300, 628), // iPad Air, iPad 10th gen.
+  "810x1080": ipad(124, 272, 568), // iPad 9th gen.
+  "744x1133": ipad(120, 260, 540), // iPad mini
+}
+
+function iphone(small, medium, large, circular, rectangular, inline) {
+  return {
+    small,
+    medium,
+    large,
+    accessoryCircular: circular,
+    accessoryRectangular: rectangular,
+    accessoryInline: inline,
+  }
+}
+
+function ipad(small, wide, extraLargeWidth) {
+  return {
+    small: [small, small],
+    medium: [wide, small],
+    large: [wide, wide],
+    extraLarge: [extraLargeWidth, wide],
+  }
+}
+
+// Resolves "device" and "widgetSizes" from the config. widgetSizes wins, so single
+// values can still be overridden.
+function resolveWidgetSizes(options) {
+  const preset = DEVICE_WIDGET_SIZES[options.device]
+  if (options.device && !preset) {
+    console.warn(
+      `Unbekanntes Geraet "${options.device}". Bekannt: ${Object.keys(DEVICE_WIDGET_SIZES).join(", ")}`
+    )
+  }
+
+  const fromPreset = {}
+  for (const [family, [width, height]] of Object.entries(preset || {})) {
+    fromPreset[family] = { width, height }
+  }
+  return { ...fromPreset, ...(options.widgetSizes || {}) }
+}
+
+// The emulator clock. With "now" in the config (e.g. "2026-12-03T21:30") the widget
+// sees that time; the clock keeps running from there.
+function createClock(nowOption) {
+  const parsed = nowOption ? new Date(nowOption).getTime() : NaN
+  const offset = Number.isFinite(parsed) ? parsed - Date.now() : 0
+  return { now: () => Date.now() + offset }
+}
+
+// A Date class for the script sandbox that follows the emulator clock.
+function createSandboxDate(clock) {
+  return class EmulatorDate extends Date {
+    constructor(...args) {
+      if (args.length === 0) {
+        super(clock.now())
+      } else {
+        super(...args)
+      }
+    }
+
+    static now() {
+      return clock.now()
+    }
+  }
+}
+
+// Font mode of the HTML currently being rendered ("auto" or "inter").
+let currentFontMode = "auto"
 
 const SYMBOL_GLYPHS = {
   "cloud.bolt.rain.fill": "⛈",
@@ -91,20 +183,54 @@ function ensureLucideFontRegistered() {
   }
 }
 
+// Registers one canvas font family per weight ("EmulatorInter400", ...).
 function ensureEmulatorTextFontsRegistered() {
   if (emulatorTextFontsRegistered) {
     return
   }
 
-  if (fsSync.existsSync(openSansRegularFontPath)) {
-    GlobalFonts.registerFromPath(openSansRegularFontPath, "EmulatorOpenSansRegular")
-  }
-
-  if (fsSync.existsSync(openSansBoldFontPath)) {
-    GlobalFonts.registerFromPath(openSansBoldFontPath, "EmulatorOpenSansBold")
+  for (const weight of INTER_WEIGHTS) {
+    if (fsSync.existsSync(interFontPath(weight))) {
+      GlobalFonts.registerFromPath(interFontPath(weight), `EmulatorInter${weight}`)
+    }
   }
 
   emulatorTextFontsRegistered = true
+}
+
+// Nearest available Inter weight for a CSS weight ("600" -> 600).
+function interWeight(weight) {
+  const value = Number(weight) || 400
+  return INTER_WEIGHTS.reduce((best, w) =>
+    Math.abs(w - value) < Math.abs(best - value) ? w : best
+  )
+}
+
+// @font-face rules with Inter embedded as data URIs, so the preview HTML works offline
+// and without a server.
+function getInterFontFaceCss() {
+  if (interFontFaceCss !== null) {
+    return interFontFaceCss
+  }
+
+  interFontFaceCss = [300, 400, 500, 600, 700]
+    .filter((weight) => fsSync.existsSync(interFontPath(weight)))
+    .map((weight) => {
+      const data = fsSync.readFileSync(interFontPath(weight)).toString("base64")
+      return `@font-face { font-family: "Emulator Inter"; font-weight: ${weight}; src: url(data:font/woff;base64,${data}) format("woff"); }`
+    })
+    .join("\n")
+  return interFontFaceCss
+}
+
+// CSS font stack for Scriptable's system font in the HTML preview.
+// "auto": SF Pro on Apple devices (-apple-system), Inter everywhere else.
+// "inter": always Inter, so the preview looks the same on every computer.
+function systemFontStack(fontMode) {
+  // Single quotes: this ends up inside a style="..." attribute.
+  return fontMode === "inter"
+    ? `'Emulator Inter', sans-serif`
+    : `-apple-system, BlinkMacSystemFont, 'Emulator Inter', sans-serif`
 }
 
 function getLucideCodepoints() {
@@ -137,7 +263,7 @@ function fontCss(font, overrideFamily = null) {
   if (!overrideFamily) {
     if (font.name === "system-ui") {
       ensureEmulatorTextFontsRegistered()
-      const family = Number(font.weight) >= 600 ? "EmulatorOpenSansBold" : "EmulatorOpenSansRegular"
+      const family = `EmulatorInter${interWeight(font.weight)}`
       return `${font.style} ${font.weight} ${font.size}px ${family}`
     }
 
@@ -160,12 +286,13 @@ function clampPadding(value) {
 }
 
 function widgetSizeForFamily(family, overrides = {}) {
-  const normalizedFamily = family === "small" || family === "medium" ? family : "large"
+  const normalizedFamily = DEFAULT_WIDGET_SIZES[family] ? family : "large"
   const fallbackSize = DEFAULT_WIDGET_SIZES[normalizedFamily]
   const override = overrides?.[normalizedFamily]
 
   return {
-    width: Number.isFinite(override?.width) && override.width > 0 ? override.width : fallbackSize.width,
+    width:
+      Number.isFinite(override?.width) && override.width > 0 ? override.width : fallbackSize.width,
     height:
       Number.isFinite(override?.height) && override.height > 0
         ? override.height
@@ -574,9 +701,12 @@ class DrawContext {
   }
 
   getImage() {
-    const displayWidth = this.respectScreenScale ? this.canvas.width / this._screenScale : this.canvas.width
-    const displayHeight =
-      this.respectScreenScale ? this.canvas.height / this._screenScale : this.canvas.height
+    const displayWidth = this.respectScreenScale
+      ? this.canvas.width / this._screenScale
+      : this.canvas.width
+    const displayHeight = this.respectScreenScale
+      ? this.canvas.height / this._screenScale
+      : this.canvas.height
 
     return {
       type: "canvas-image",
@@ -655,7 +785,8 @@ class WidgetStack {
   constructor(kind = "stack") {
     this.type = kind
     this.children = []
-    this.layout = "vertical"
+    // Like Scriptable: stacks are horizontal by default, only ListWidget is vertical.
+    this.layout = kind === "widget" ? "vertical" : "horizontal"
     this.padding = { top: 0, right: 0, bottom: 0, left: 0 }
     this.spacing = 0
     this.size = new Size(0, 0)
@@ -730,9 +861,20 @@ class ListWidget extends WidgetStack {
     this.backgroundColor = null
     this.backgroundGradient = null
     this.backgroundImage = null
+    this.refreshAfterDate = null
+    // Lock screen: grey circle/rounded rectangle behind the content.
+    this.addAccessoryWidgetBackground = false
   }
 
   async presentLarge() {}
+
+  async presentExtraLarge() {}
+
+  async presentAccessoryCircular() {}
+
+  async presentAccessoryRectangular() {}
+
+  async presentAccessoryInline() {}
 
   async presentMedium() {}
 
@@ -744,6 +886,8 @@ class ListWidget extends WidgetStack {
       backgroundColor: this.backgroundColor,
       backgroundGradient: this.backgroundGradient,
       backgroundImage: serializeImage(this.backgroundImage),
+      refreshAfterDate: this.refreshAfterDate,
+      addAccessoryWidgetBackground: this.addAccessoryWidgetBackground,
     }
   }
 }
@@ -807,119 +951,24 @@ function serializeImage(image) {
   return image
 }
 
-function buildMockWeather(options) {
-  const now = new Date()
-  const currentHour = new Date(now)
-  currentHour.setMinutes(0, 0, 0)
-
-  const currentTemp = 12
-  const baseConditions = [800, 801, 802, 500, 500, 803, 800, 800, 801, 500, 803, 804]
-
-  const hourly = Array.from({ length: 24 }, (_, index) => {
-    const timestamp = new Date(currentHour.getTime() + index * 60 * 60 * 1000)
-    const temp = 10 + Math.sin((index / 24) * Math.PI * 2) * 5 + (index > 12 ? -1 : 1)
-    return {
-      dt: Math.floor(timestamp.getTime() / 1000),
-      temp,
-      dew_point: temp - 2,
-      humidity: 65 + (index % 4) * 6,
-      pressure: 1012 + (index % 5),
-      clouds: 10 + ((index * 13) % 70),
-      uvi: Math.max(0, 4 - Math.abs(12 - index) * 0.4),
-      wind_speed: 3.1 + (index % 5) * 0.8,
-      pop: index % 5 === 0 ? 0.45 : 0.12,
-      weather: [
-        {
-          id: baseConditions[index % baseConditions.length],
-          description: index < 8 ? "klar" : "leicht bewoelkt",
-        },
-      ],
-    }
-  })
-
-  const daily = Array.from({ length: 8 }, (_, index) => {
-    const date = new Date(now)
-    date.setDate(now.getDate() + index)
-    const max = 12 + Math.sin(index * 0.8) * 4
-    const min = max - 6 - (index % 2)
-    return {
-      dt: Math.floor(date.getTime() / 1000),
-      sunrise: Math.floor(
-        new Date(date.getFullYear(), date.getMonth(), date.getDate(), 6, 45).getTime() / 1000
-      ),
-      sunset: Math.floor(
-        new Date(date.getFullYear(), date.getMonth(), date.getDate(), 18, 20).getTime() / 1000
-      ),
-      temp: {
-        min,
-        max,
-      },
-      pop: index % 3 === 0 ? 0.35 : 0.1,
-      weather: [
-        {
-          id: baseConditions[(index + 2) % baseConditions.length],
-          description: index % 2 === 0 ? "teilweise sonnig" : "bedeckt",
-        },
-      ],
-    }
-  })
-
-  return {
-    lat: options.location.latitude,
-    lon: options.location.longitude,
-    timezone: "Europe/Berlin",
-    current: {
-      dt: Math.floor(now.getTime() / 1000),
-      sunrise: daily[0].sunrise,
-      sunset: daily[0].sunset,
-      temp: currentTemp,
-      feels_like: 10,
-      dew_point: 7,
-      humidity: 72,
-      pressure: 1014,
-      clouds: 38,
-      uvi: 2.9,
-      wind_speed: 4.2,
-      weather: [{ id: 800, description: "klar" }],
-    },
-    hourly,
-    daily,
-    alerts: options.showAlerts
-      ? [{ event: "Mock Alert", description: "Regen am Abend moeglich." }]
-      : undefined,
-  }
-}
-
-function buildMockSunrise() {
-  const now = new Date()
-  const sunrise = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 6, 45)
-  const sunset = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 20)
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 6, 43)
-
-  return {
-    results: {
-      sunrise: sunrise.toISOString(),
-      sunset: sunset.toISOString(),
-      tomorrow: tomorrow.toISOString(),
-    },
-  }
-}
-
 class Request {
   constructor(url) {
     this.url = url
   }
 
   async loadJSON() {
-    if (this.url.includes("/data/3.0/onecall")) {
-      if (this.runtime.options.useMockWeather) {
-        return buildMockWeather(this.runtime.options)
-      }
-    }
+    const { options } = this.runtime
+    const nowMs = this.runtime.clock.now()
 
-    if (this.url.includes("sunrise-sunset.org")) {
-      if (this.runtime.options.useMockWeather) {
-        return buildMockSunrise(this.runtime.options)
+    if (options.useMockWeather) {
+      if (this.url.includes("/data/3.0/onecall")) {
+        return buildMockOpenWeather(options, nowMs)
+      }
+      if (this.url.includes("api.open-meteo.com")) {
+        return buildMockOpenMeteo(options, nowMs)
+      }
+      if (this.url.includes("api.brightsky.dev/alerts")) {
+        return buildMockDwdAlerts(options, nowMs)
       }
     }
 
@@ -1018,7 +1067,17 @@ class Runtime {
       },
       scriptPath: options.scriptPath,
       showAlerts: Boolean(options.showAlerts),
+      keychain: options.keychain || {},
+      mockScenario: options.mockScenario || "sunny",
+      now: options.now || null,
+      font: options.font || "auto",
+      device: options.device || null,
     }
+    this.options.widgetSizes = resolveWidgetSizes({
+      ...options,
+      widgetSizes: this.options.widgetSizes,
+    })
+    this.clock = createClock(this.options.now)
     this.widget = null
     this.documentsDir = path.join(path.dirname(this.options.scriptPath), ".scriptable-documents")
   }
@@ -1080,6 +1139,24 @@ class Runtime {
       reverseGeocode: async () => [{ locality: runtime.options.location.locality }],
     }
 
+    // In-memory Keychain. With mock weather it already holds a dummy API key,
+    // so the widget does not stop with "missing API key".
+    const keychainStore = new Map(Object.entries(runtime.options.keychain || {}))
+    if (runtime.options.useMockWeather && !keychainStore.has("weatherline-openweather-api-key")) {
+      keychainStore.set("weatherline-openweather-api-key", "mock-api-key")
+    }
+    const Keychain = {
+      contains: (key) => keychainStore.has(key),
+      get: (key) => {
+        if (!keychainStore.has(key)) {
+          throw new Error(`Keychain enthaelt keinen Eintrag fuer ${key}`)
+        }
+        return keychainStore.get(key)
+      },
+      set: (key, value) => keychainStore.set(key, value),
+      remove: (key) => keychainStore.delete(key),
+    }
+
     const Photos = {
       fromLibrary: async () => ({
         type: "canvas-image",
@@ -1111,14 +1188,20 @@ class Runtime {
       Request: BoundRequest,
       Device,
       FileManager: BoundFileManager,
+      Keychain,
       Location,
       Photos,
       SFSymbol,
       Script,
       importModule,
       config: {
+        // The emulator renders the home screen widget, so runsInWidget is true and
+        // the script uses widgetFamily (not its widgetPreview setting).
+        runsInWidget: true,
+        runsInAccessoryWidget: String(runtime.options.widgetFamily).startsWith("accessory"),
         widgetFamily: runtime.options.widgetFamily,
       },
+      Date: createSandboxDate(runtime.clock),
       setTimeout,
       clearTimeout,
       setInterval,
@@ -1180,7 +1263,18 @@ function isFlexibleMainAxisChild(node, parentLayout) {
     return !(node.size?.width > 0)
   }
 
-  return false
+  // Vertical parent: like in SwiftUI, a stack grows in height when a flexible spacer
+  // somewhere inside it pushes vertically (e.g. "row, column, space" in a layout).
+  return !(node.size?.height > 0) && containsVerticalFlexSpacer(node)
+}
+
+function containsVerticalFlexSpacer(node) {
+  return node.children.some((child) => {
+    if (child.type === "spacer") {
+      return child.length == null && node.layout !== "horizontal"
+    }
+    return isContainerNode(child) && !(child.size?.height > 0) && containsVerticalFlexSpacer(child)
+  })
 }
 
 function getContentAlignment(node) {
@@ -1194,7 +1288,11 @@ function getContentAlignment(node) {
 function renderNode(node, parentLayout = "vertical") {
   if (node.type === "text") {
     const font = node.font || Font.systemFont(14)
-    return `<div class="widget-text" style="font:${font.toCss()};color:${node.textColor.toRgba()};text-align:${node.textAlignment};">${escapeHtml(node.text)}</div>`
+    const fontValue =
+      font.name === "system-ui"
+        ? `${font.style} ${font.weight} ${font.size}px ${systemFontStack(currentFontMode)}`
+        : font.toCss()
+    return `<div class="widget-text" style="font:${fontValue};color:${node.textColor.toRgba()};text-align:${node.textAlignment};">${escapeHtml(node.text)}</div>`
   }
 
   if (node.type === "image") {
@@ -1224,7 +1322,7 @@ function renderNode(node, parentLayout = "vertical") {
   const flexStyle = isWidget
     ? ""
     : isFlexibleMainAxisChild(node, parentLayout)
-      ? "flex:1 1 0;min-width:0;"
+      ? "flex:1 1 auto;min-width:0;"
       : "flex:0 0 auto;"
   const sizeStyle = [
     node.size?.width > 0 ? `width:${node.size.width}px;` : "",
@@ -1259,15 +1357,41 @@ function renderNode(node, parentLayout = "vertical") {
   return `<${tag} class="widget-block ${isWidget ? "widget-root" : "widget-stack"}"${href} style="${blockStyle}">${childrenHtml}</${tag}>`
 }
 
+// Lock screen widgets have no own background. iOS draws them monochrome on the
+// wallpaper, optionally on a grey shape (addAccessoryWidgetBackground). The preview
+// imitates that with a grey filter and a dashed outline that shows the widget size.
+function lockScreenFrameStyle(family, widget) {
+  if (!String(family).startsWith("accessory")) {
+    return null
+  }
+  const shape = widget.addAccessoryWidgetBackground ? "rgba(255,255,255,0.18)" : "transparent"
+  return {
+    background: `background:${shape};`,
+    radius:
+      family === "accessoryCircular" ? "50%" : family === "accessoryRectangular" ? "12px" : "6px",
+    extra:
+      "filter: grayscale(1) brightness(1.15); box-shadow: none; border: 1px dashed rgba(255,255,255,0.25);",
+    // iOS puts the image and the text of an inline widget into one line.
+    css:
+      family === "accessoryInline"
+        ? ".widget-root { flex-direction: row !important; align-items: center !important; gap: 4px !important; }"
+        : "",
+  }
+}
+
 async function renderWidgetToHtml(widget, options) {
   const familySize = widgetSizeForFamily(options.family, options.widgetSizes)
-  const background = widget.backgroundImage
-    ? `background-image:url('${imageDataUri(widget.backgroundImage)}');background-size:cover;background-position:center;`
-    : widget.backgroundGradient
-      ? `background:${gradientCss(widget.backgroundGradient)};`
-      : widget.backgroundColor
-        ? `background:${colorCss(widget.backgroundColor)};`
-        : "background:#0b1320;"
+  currentFontMode = options.font === "inter" ? "inter" : "auto"
+  const frameStyle = lockScreenFrameStyle(options.family, widget)
+  const background = frameStyle
+    ? frameStyle.background
+    : widget.backgroundImage
+      ? `background-image:url('${imageDataUri(widget.backgroundImage)}');background-size:cover;background-position:center;`
+      : widget.backgroundGradient
+        ? `background:${gradientCss(widget.backgroundGradient)};`
+        : widget.backgroundColor
+          ? `background:${colorCss(widget.backgroundColor)};`
+          : "background:#0b1320;"
 
   const widgetHtml = renderNode(widget)
 
@@ -1278,6 +1402,8 @@ async function renderWidgetToHtml(widget, options) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(options.title)}</title>
   <style>
+    ${getInterFontFaceCss()}
+
     :root {
       color-scheme: dark;
       --page-bg: #10151d;
@@ -1316,15 +1442,18 @@ async function renderWidgetToHtml(widget, options) {
       color: rgba(255, 255, 255, 0.62);
     }
 
+    /* Fixed height like on iOS: content that is too tall gets cut off and is visible
+       as a problem in the preview instead of silently growing the frame. */
     .widget-frame {
       width: ${familySize.width}px;
-      min-height: ${familySize.height}px;
-      border-radius: 32px;
+      height: ${familySize.height}px;
+      border-radius: ${frameStyle ? frameStyle.radius : "30px"}; /* 30px measured on an iPhone home screen */
       padding: 0;
       border: 1px solid var(--frame);
       box-shadow: var(--card-shadow);
       overflow: hidden;
       ${background}
+      ${frameStyle ? frameStyle.extra : ""}
     }
 
     .widget-root {
@@ -1333,16 +1462,22 @@ async function renderWidgetToHtml(widget, options) {
       text-decoration: none;
     }
 
+    ${frameStyle ? frameStyle.css : ""}
+
     .widget-stack {
       max-width: 100%;
       min-width: 0;
     }
 
+    /* Like iOS: a single line that is cut with "…" when it does not fit. */
     .widget-text {
       display: block;
       white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
       line-height: 1.1;
       min-width: 0;
+      max-width: 100%;
     }
 
     .widget-image {

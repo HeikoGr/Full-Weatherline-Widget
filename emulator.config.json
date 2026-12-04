@@ -1,12 +1,13 @@
 {
   "widgetFamily": "large",
-  "widgetSizes": {
-    "large": { "width": 360, "height": 379 },
-    "medium": { "width": 360, "height": 170 },
-    "small": { "width": 170, "height": 170 }
-  },
+  "device": "402x874",
+  "widgetSizes": {},
   "locale": "de-DE",
+  "font": "auto",
   "useMockWeather": true,
+  "mockScenario": "sunny",
+  "now": null,
+  "showAlerts": false,
   "location": {
     "latitude": 50.29,
     "longitude": 10.28,

@@ -41,6 +41,7 @@ async function main() {
     title: "Full Weatherline Widget Preview",
     family: runtime.options.widgetFamily,
     widgetSizes: runtime.options.widgetSizes,
+    font: runtime.options.font,
   })
 
   const htmlPath = path.join(outputDir, "widget-preview.html")
@@ -52,7 +53,7 @@ async function main() {
   console.log(`Preview erstellt: ${path.relative(rootDir, htmlPath)}`)
   console.log(`Widget-Baum erstellt: ${path.relative(rootDir, jsonPath)}`)
   console.log(
-    `Wetterdaten: ${runtime.options.useMockWeather ? "mock" : "live ueber Script-Request"}`
+    `Wetterdaten: ${runtime.options.useMockWeather ? `mock (${runtime.options.mockScenario})` : "live ueber Script-Request"}`
   )
 }
 
