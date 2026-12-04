@@ -16,7 +16,16 @@
  * ================================================================
  */
 
-// OpenWeather API key. Get one at https://openweathermap.org/appid
+// Weather data source.
+// "openmeteo"   Free, no API key needed. Uses the DWD ICON model in Germany and has a
+//               rain forecast in 15-minute steps. Weather warnings come from the DWD
+//               via Bright Sky (Germany only). Free for non-commercial use.
+// "openweather" OpenWeather One Call 3.0. Needs the API key below and a "One Call by Call"
+//               subscription (1,000 calls per day are free). Warnings worldwide.
+const weatherProvider = "openmeteo"
+
+// OpenWeather API key (only for weatherProvider "openweather").
+// Get one at https://openweathermap.org/appid
 // Enter it here once and run the script inside the Scriptable app: the key is then
 // stored in the iOS Keychain and you can clear this line again ("").
 // That way your key never ends up in Git when you push this file.
@@ -336,8 +345,8 @@ const i18n = {
       missingApiKey:
         "Kein OpenWeather-API-Key: bitte oben im Script eintragen und einmal in Scriptable ausführen",
       missingSolarData: "Wetterdaten enthalten keine Sonnenauf- und Untergangsdaten",
-      invalidWeatherData: "OpenWeather hat unvollständige Wetterdaten geliefert",
-      weatherApiError: "OpenWeather-Fehler",
+      invalidWeatherData: "Der Wetterdienst hat unvollständige Daten geliefert",
+      weatherApiError: "Fehler beim Wetterdienst",
     },
     conditions: {
       clearSky: "Klarer Himmel",
@@ -421,8 +430,8 @@ const i18n = {
       missingApiKey:
         "No OpenWeather API key: enter it at the top of the script and run it once in Scriptable",
       missingSolarData: "Weather data does not contain sunrise/sunset information",
-      invalidWeatherData: "OpenWeather returned incomplete weather data",
-      weatherApiError: "OpenWeather error",
+      invalidWeatherData: "The weather service returned incomplete data",
+      weatherApiError: "Weather service error",
     },
     conditions: {
       clearSky: "Clear sky",
@@ -942,8 +951,10 @@ function normalizeWeatherData(data) {
 }
 
 function getWeatherDataError(data, requestError) {
-  if (data && typeof data === "object" && data.message) {
-    return t("errors.weatherApiError") + ": " + data.message
+  // OpenWeather reports errors as { message }, Open-Meteo as { error: true, reason }.
+  const apiMessage = data && typeof data === "object" && (data.message || data.reason)
+  if (apiMessage) {
+    return t("errors.weatherApiError") + ": " + apiMessage
   }
 
   if (requestError && requestError.message) {
@@ -1051,6 +1062,205 @@ function convertOpenWeather(raw) {
   return raw
 }
 
+/*
+ * OPEN-METEO
+ * Open-Meteo returns columns (one array per variable) instead of one object per hour.
+ * convertOpenMeteo() turns that into the same model the OpenWeather code produces,
+ * so everything below (charts, rows, nowcast) works with both sources.
+ */
+
+async function fetchOpenMeteo() {
+  const imperial = weatherSettings.units === "imperial"
+  const params = {
+    latitude: locationData.latitude,
+    longitude: locationData.longitude,
+    current: [
+      "temperature_2m",
+      "apparent_temperature",
+      "relative_humidity_2m",
+      "dew_point_2m",
+      "pressure_msl",
+      "cloud_cover",
+      "uv_index",
+      "wind_speed_10m",
+      "wind_direction_10m",
+      "wind_gusts_10m",
+      "weather_code",
+    ].join(","),
+    hourly: "temperature_2m,precipitation_probability,precipitation,weather_code",
+    daily: "temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset",
+    minutely_15: "precipitation",
+    // Counted from the current hour / current 15-minute step, not from midnight.
+    forecast_hours: 48,
+    forecast_minutely_15: 9,
+    forecast_days: 8,
+    timezone: "auto",
+    timeformat: "unixtime",
+    temperature_unit: imperial ? "fahrenheit" : "celsius",
+    wind_speed_unit: imperial ? "mph" : "ms",
+  }
+
+  const query = Object.keys(params)
+    .map((key) => key + "=" + encodeURIComponent(params[key]))
+    .join("&")
+
+  const raw = await new Request("https://api.open-meteo.com/v1/forecast?" + query).loadJSON()
+  saveWeatherResponseSnapshot(raw, "openmeteo")
+
+  const data = convertOpenMeteo(raw)
+  if (hasValidWeatherData(data) && showAlerts) {
+    data.alerts = await fetchDwdAlerts()
+  }
+  return data
+}
+
+function convertOpenMeteo(raw) {
+  if (!raw || raw.error || !raw.current || !raw.hourly || !raw.daily) {
+    return raw
+  }
+
+  const toEpoch = (value) =>
+    typeof value === "number" ? value : Math.floor(new Date(value).getTime() / 1000)
+  const condition = (code) => [{ id: wmoToOpenWeatherId(code), description: "" }]
+
+  const d = raw.daily
+  const daily = d.time.map((dt, i) => ({
+    dt,
+    sunrise: toEpoch(d.sunrise[i]),
+    sunset: toEpoch(d.sunset[i]),
+    temp: { min: d.temperature_2m_min[i], max: d.temperature_2m_max[i] },
+    weather: condition(d.weather_code[i]),
+  }))
+
+  // Open-Meteo's precipitation is the sum of the *preceding* hour (or 15 minutes).
+  // For "rain in the hour starting at dt" we therefore take the next value.
+  const h = raw.hourly
+  const hourly = h.time.map((dt, i) => ({
+    dt,
+    temp: h.temperature_2m[i],
+    pop: (h.precipitation_probability[i] ?? 0) / 100,
+    precip: h.precipitation[i + 1] ?? h.precipitation[i] ?? 0,
+    weather: condition(h.weather_code[i]),
+  }))
+
+  const c = raw.current
+  const current = {
+    dt: c.time,
+    temp: c.temperature_2m,
+    feels_like: c.apparent_temperature,
+    humidity: c.relative_humidity_2m,
+    dew_point: c.dew_point_2m,
+    pressure: c.pressure_msl,
+    clouds: c.cloud_cover,
+    uvi: c.uv_index,
+    wind_speed: c.wind_speed_10m,
+    wind_deg: c.wind_direction_10m,
+    wind_gust: c.wind_gusts_10m,
+    sunrise: daily[0] && daily[0].sunrise,
+    sunset: daily[0] && daily[0].sunset,
+    weather: condition(c.weather_code),
+  }
+
+  // 15-minute sums in mm -> intensity in mm per hour (x 4), like OpenWeather's minute data.
+  let nowcastData
+  const m = raw.minutely_15
+  if (m && Array.isArray(m.time) && m.time.length > 1) {
+    nowcastData = {
+      stepMinutes: 15,
+      points: m.time.slice(0, -1).map((dt, i) => ({
+        dt,
+        mmPerHour: (m.precipitation[i + 1] ?? 0) * 4,
+      })),
+    }
+  }
+
+  return {
+    lat: raw.latitude,
+    lon: raw.longitude,
+    timezone: raw.timezone,
+    current,
+    hourly,
+    daily,
+    nowcast: nowcastData,
+  }
+}
+
+// Open-Meteo uses WMO weather codes, OpenWeather its own ids. Icons, colors and texts
+// in this widget are based on the OpenWeather ids, so we translate.
+// https://open-meteo.com/en/docs (section "WMO Weather interpretation codes")
+function wmoToOpenWeatherId(code) {
+  const map = {
+    0: 800, // clear sky
+    1: 801, // mainly clear
+    2: 802, // partly cloudy
+    3: 804, // overcast
+    45: 741, // fog
+    48: 741, // depositing rime fog
+    51: 300, // light drizzle
+    53: 301, // drizzle
+    55: 302, // dense drizzle
+    56: 511, // light freezing drizzle
+    57: 511, // dense freezing drizzle
+    61: 500, // slight rain
+    63: 501, // moderate rain
+    65: 502, // heavy rain
+    66: 511, // light freezing rain
+    67: 511, // heavy freezing rain
+    71: 600, // slight snow
+    73: 601, // moderate snow
+    75: 602, // heavy snow
+    77: 600, // snow grains
+    80: 520, // slight rain showers
+    81: 521, // rain showers
+    82: 522, // violent rain showers
+    85: 620, // slight snow showers
+    86: 621, // heavy snow showers
+    95: 211, // thunderstorm
+    96: 202, // thunderstorm with slight hail
+    97: 212, // heavy thunderstorm
+    99: 202, // thunderstorm with heavy hail
+  }
+  return map[code] ?? 804
+}
+
+// Official DWD weather warnings via Bright Sky (https://brightsky.dev).
+// Only covers Germany; elsewhere the list is simply empty.
+// A failure here must never break the widget, so errors just mean "no warnings".
+async function fetchDwdAlerts() {
+  try {
+    const url =
+      "https://api.brightsky.dev/alerts?lat=" +
+      locationData.latitude +
+      "&lon=" +
+      locationData.longitude
+    const response = await new Request(url).loadJSON()
+    const nowMs = Date.now()
+
+    return (response.alerts || [])
+      .filter((alert) => alert.status !== "test")
+      .filter((alert) => !alert.expires || new Date(alert.expires).getTime() > nowMs)
+      .map((alert) => {
+        const event =
+          languageCode === "de"
+            ? alert.event_de || alert.headline_de
+            : alert.event_en || alert.headline_en
+        return { event: toTitleCase(event || ""), severity: alert.severity }
+      })
+  } catch (e) {
+    console.log("Could not load DWD warnings: " + e)
+    return []
+  }
+}
+
+// DWD event names come in capitals ("STURMBÖEN"); make them readable ("Sturmböen").
+function toTitleCase(text) {
+  return text
+    .toLowerCase()
+    .split(" ")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ")
+}
+
 // Read the last successful response from the cache file, or null.
 function readCachedWeather(cachePath) {
   if (!files.fileExists(cachePath)) {
@@ -1096,7 +1306,8 @@ async function setupWeather() {
   let requestError = null
 
   try {
-    freshData = await fetchOpenWeather()
+    freshData =
+      weatherProvider === "openweather" ? await fetchOpenWeather() : await fetchOpenMeteo()
   } catch (e) {
     requestError = e
   }

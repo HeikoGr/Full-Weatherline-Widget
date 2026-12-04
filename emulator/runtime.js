@@ -910,6 +910,80 @@ function buildMockWeather(options) {
   }
 }
 
+// Open-Meteo answers with one array per variable. We derive it from the OpenWeather
+// mock above, so both data sources show the same mock weather in the preview.
+const OPENWEATHER_TO_WMO = { 800: 0, 801: 1, 802: 2, 803: 3, 804: 3, 500: 61 }
+
+function buildMockOpenMeteo(options) {
+  const owm = buildMockWeather(options)
+  const wmo = (entry) => OPENWEATHER_TO_WMO[entry.weather[0].id] ?? 3
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  const quarterStart = Math.floor(nowSeconds / 900) * 900
+
+  return {
+    latitude: owm.lat,
+    longitude: owm.lon,
+    timezone: owm.timezone,
+    current: {
+      time: owm.current.dt,
+      temperature_2m: owm.current.temp,
+      apparent_temperature: owm.current.feels_like,
+      relative_humidity_2m: owm.current.humidity,
+      dew_point_2m: owm.current.dew_point,
+      pressure_msl: owm.current.pressure,
+      cloud_cover: owm.current.clouds,
+      uv_index: owm.current.uvi,
+      wind_speed_10m: owm.current.wind_speed,
+      wind_direction_10m: owm.current.wind_deg,
+      wind_gusts_10m: owm.current.wind_gust,
+      weather_code: wmo(owm.current),
+    },
+    hourly: {
+      time: owm.hourly.map((hour) => hour.dt),
+      temperature_2m: owm.hourly.map((hour) => hour.temp),
+      precipitation_probability: owm.hourly.map((hour) => Math.round(hour.pop * 100)),
+      // Open-Meteo stores the sum of the preceding hour, so shift by one.
+      precipitation: owm.hourly.map((hour, index) =>
+        index === 0 ? 0 : (owm.hourly[index - 1].rain || {})["1h"] || 0
+      ),
+      weather_code: owm.hourly.map(wmo),
+    },
+    daily: {
+      time: owm.daily.map((day) => day.dt),
+      temperature_2m_max: owm.daily.map((day) => day.temp.max),
+      temperature_2m_min: owm.daily.map((day) => day.temp.min),
+      weather_code: owm.daily.map(wmo),
+      sunrise: owm.daily.map((day) => day.sunrise),
+      sunset: owm.daily.map((day) => day.sunset),
+    },
+    // Dry for the next 30 minutes, then rain (values are 15-minute sums in mm).
+    minutely_15: {
+      time: Array.from({ length: 10 }, (_, index) => quarterStart + index * 900),
+      precipitation: Array.from({ length: 10 }, (_, index) => (index >= 3 ? 0.3 : 0)),
+    },
+  }
+}
+
+function buildMockDwdAlerts(options) {
+  if (!options.showAlerts) {
+    return { alerts: [] }
+  }
+
+  return {
+    alerts: [
+      {
+        status: "actual",
+        event_de: "STURMBÖEN",
+        event_en: "GALE-FORCE GUSTS",
+        headline_de: "Amtliche WARNUNG vor STURMBÖEN",
+        headline_en: "Official WARNING of GALE-FORCE GUSTS",
+        severity: "moderate",
+        expires: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
+      },
+    ],
+  }
+}
+
 function buildMockSunrise() {
   const now = new Date()
   const sunrise = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 6, 45)
@@ -934,6 +1008,18 @@ class Request {
     if (this.url.includes("/data/3.0/onecall")) {
       if (this.runtime.options.useMockWeather) {
         return buildMockWeather(this.runtime.options)
+      }
+    }
+
+    if (this.url.includes("api.open-meteo.com")) {
+      if (this.runtime.options.useMockWeather) {
+        return buildMockOpenMeteo(this.runtime.options)
+      }
+    }
+
+    if (this.url.includes("api.brightsky.dev/alerts")) {
+      if (this.runtime.options.useMockWeather) {
+        return buildMockDwdAlerts(this.runtime.options)
       }
     }
 
