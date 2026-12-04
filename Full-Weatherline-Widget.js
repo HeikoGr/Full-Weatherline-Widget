@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
 // icon-color: pink; icon-glyph: sun;
-// 
+//
 
 // by italoboy and tnx to Max Zeryck for the original code
 
@@ -36,11 +36,12 @@ const lockLocation = true
 // Has no effect on the actual home screen widget. Values: "large" | "medium"
 const widgetPreview = "large"
 
-// true  = use a photo from your library as a transparent background.
+// true  = use a photo from your library as the widget background.
 // false = use the built-in time-of-day gradient.
 const imageBackground = false
 
 // Set to true once to trigger a new photo selection, then set back to false.
+// The photo picker only works when the script runs inside the Scriptable app.
 const forceImageUpdate = false
 
 // Padding (in points) added around each widget item.
@@ -70,12 +71,6 @@ const showAlerts = true
 // Enable drop shadows on text and chart lines for a more dimensional look.
 const showShadows = false
 
-const sunriseSettings = {
-  // How many minutes before or after sunrise/sunset the sunrise element is shown.
-  // Set to 0 to always show it regardless of time of day.
-  showWithin: 0,
-}
-
 const weatherSettings = {
   // "metric"   -> C, m/s, hPa
   // "imperial" -> F, mph, inHg
@@ -102,24 +97,13 @@ const palette = {
 const textFormat = {
   defaultText: { size: 14, color: palette.textPrimary.slice(1), font: "regular" },
 
-  largeTemp: { size: 34, color: "", font: "light" },
-  smallTemp: { size: 14, color: "", font: "" },
-  tinyTemp: { size: 12, color: "", font: "" },
-
-  customText: { size: 10, color: palette.textSecondary.slice(1), font: "light" },
-
-  smallDate: { size: 14, color: "", font: "semibold" },
-  largeDate1: { size: 30, color: "", font: "light" },
-  largeDate2: { size: 26, color: "", font: "semibold" },
-  sunrise: { size: 14, color: "", font: "medium" },
-
   location: { size: 14, color: "", font: "semibold", opacity: 1 },
   desconly: { size: 12, color: "", font: "regular", opacity: 1 },
   HiLotemp: { size: 12, color: "", font: "regular", opacity: 1 },
   databtm: { size: 10, color: palette.textPrimary.slice(1), font: "bold", opacity: 1 },
   databtmtxt: { size: 10, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
   updatetxt: { size: 8, color: palette.textMuted.slice(1), font: "light", opacity: 1 },
-  warning: { size: 12, color: palette.warning.slice(1), font: "bold" },
+  updatewarning: { size: 8, color: palette.warning.slice(1), font: "bold", opacity: 1 },
   alertstxt: { size: 10, color: palette.accent.slice(1), font: "bold", opacity: 1 },
 }
 
@@ -197,17 +181,15 @@ let drawContext = createDiagramContext()
  * ========================================
  */
 
-// You always need to start with "row," and "column," items, but you can now add as many as you want.
-// Adding left, right, or center will align everything after that. The default alignment is left.
-
-// You can add a flexible vertical space with "space," or a fixed-size space like this: "space(50)"
-// Align items to the top or bottom of columns by adding "space," before or after all items in the column.
-
-// There are many possible items, including: date, greeting, events, current, future, battery, sunrise, and text("Your text here")
+// Every block starts with "row," followed by one or more "column," entries.
+// "row(17)" / "column(80)" give the row a fixed height or the column a fixed width.
+// "left", "center" or "right" set the alignment for all following items in the column.
+// "space" adds a flexible spacer, "space(10)" a fixed one.
 // Make sure to always put a comma after each item.
 
+// Layout for the large widget.
 // prettier-ignore
-const items = [
+const itemsLarge = [
   row(17),
     column,      left,   currentLoc,
     column,      center,     space,
@@ -215,7 +197,7 @@ const items = [
 
   row(13),
     column,        left,   desconly,
-    column,        center, offline,
+    column,        center,     space,
     column,        right,  mintemp,
 
   row(130),
@@ -269,15 +251,28 @@ const items = [
     space,
 ]
 
-if (widgetPreview === "small" || config.widgetFamily === "small") {
-  throw (locale || Device.locale()).toLowerCase().startsWith("de")
-    ? "Widget-Groesse wird nicht unterstuetzt"
-    : "Widget size not supported"
-}
+// Layout for the medium widget: header plus the hourly chart.
+// (This used to be derived from the large layout with items.splice(23, 80).
+// Index 23 was the hourly chart itself, so the medium widget ended up empty.)
+// prettier-ignore
+const itemsMedium = [
+  row(17),
+    column,      left,   currentLoc,
+    column,      center,     space,
+    column,      right,  maxtemp,
 
-// Medium size: remove the detail rows below both diagrams.
-if (widgetPreview === "medium" || config.widgetFamily === "medium") {
-  items.splice(23, 80)
+  row(13),
+    column,        left,   desconly,
+    column,        center,     space,
+    column,        right,  mintemp,
+
+  row(130),
+    column,   center,   drawdiagram,
+]
+
+const layouts = {
+  large: itemsLarge,
+  medium: itemsMedium,
 }
 
 const i18n = {
@@ -307,8 +302,10 @@ const i18n = {
       additionalMany: "weitere Warnungen",
     },
     errors: {
+      title: "Wetter-Widget",
       unsupportedWidgetSize: "Widget-Größe wird nicht unterstützt",
       noOfflineCache: "Kein Cache gespeichert und offline",
+      noLocation: "Standort konnte nicht ermittelt werden",
       missingSolarData: "Wetterdaten enthalten keine Sonnenauf- und Untergangsdaten",
       invalidWeatherData: "OpenWeather hat unvollständige Wetterdaten geliefert",
       weatherApiError: "OpenWeather-Fehler",
@@ -332,14 +329,9 @@ const i18n = {
       fog: "Nebel",
       dust: "Staubig",
       ash: "Vulkanasche",
-      squalls: "Boeen",
+      squalls: "Böen",
       tornado: "Tornado",
       cloudy: "Wolkig",
-    },
-    date: {
-      smallDateFormat: "EEEE, d. MMMM",
-      largeDateLineOne: "EEEE,",
-      largeDateLineTwo: "d. MMMM",
     },
     windDirections: [
       "N",
@@ -386,8 +378,10 @@ const i18n = {
       additionalMany: "more alerts",
     },
     errors: {
+      title: "Weather widget",
       unsupportedWidgetSize: "Widget size not supported",
       noOfflineCache: "No cache saved but you are offline",
+      noLocation: "Could not determine your location",
       missingSolarData: "Weather data does not contain sunrise/sunset information",
       invalidWeatherData: "OpenWeather returned incomplete weather data",
       weatherApiError: "OpenWeather error",
@@ -414,11 +408,6 @@ const i18n = {
       squalls: "Squalls",
       tornado: "Tornado",
       cloudy: "Cloudy",
-    },
-    date: {
-      smallDateFormat: "EEEE, MMMM d",
-      largeDateLineOne: "EEEE,",
-      largeDateLineTwo: "MMMM d",
     },
     windDirections: [
       "N",
@@ -454,12 +443,18 @@ if (locale == "" || locale == null) {
 
 const languageCode = getLanguageCode(locale)
 const strings = i18n[languageCode] || i18n.en
-const dateSettings = {
-  staticDateSize: "small",
-  smallDateFormat: strings.date.smallDateFormat,
-  largeDateLineOne: strings.date.largeDateLineOne,
-  largeDateLineTwo: strings.date.largeDateLineTwo,
-}
+
+// Which widget size are we rendering?
+// On the home screen iOS tells us via config.widgetFamily. Inside the Scriptable app
+// (config.runsInWidget is false) we use the widgetPreview setting instead.
+// Before, widgetPreview was also checked on the home screen, so "medium" as preview
+// turned a large home screen widget into the medium layout.
+const widgetFamily = config.runsInWidget ? config.widgetFamily : widgetPreview
+
+// File names in Scriptable's local documents folder.
+// They used to start with "weather-cal-", which is the same prefix Max Zeryck's
+// "Weather Cal" widget uses. With both installed, they overwrote each other's files.
+const filePrefix = "weatherline-"
 
 // Mutable runtime flag: tracks whether the current rendering context is night-time.
 // Updated by isNight() and temporarily overridden by drawConditionSymbol().
@@ -472,42 +467,82 @@ let locationData, solarData, weatherData
 const currentDate = new Date()
 const files = FileManager.local()
 
+// Layout state used by row(), column() and the alignment helpers.
+let widget = null
+let currentRow = {}
+let currentColumn = {}
+let currentAlignment = alignLeft
+
 /*
- * CONSTRUCTION
- * ============
+ * MAIN
+ * Build the widget. If anything fails (no network and no cache, no location, ...)
+ * we show a small error widget instead of Scriptable's red error screen.
+ * ============================================================================
  */
 
-// Set up the widget with padding.
-const widget = new ListWidget()
-
-externalLink && (widget.url = externalLink)
-
-widget.setPadding(3, 10, -3, 10)
-widget.spacing = -1.2
-
-// Set up the global variables.
-var currentRow = {}
-var currentColumn = {}
-
-// Set up the initial alignment.
-var currentAlignment = alignLeft
-
-// Set up the global ASCII variables.
-var currentColumns = []
-var rowNeedsSetup = false
-
-// It's ASCII time!
-if (typeof items[0] == "string") {
-  for (const line of items[0].split(/\r?\n/)) {
-    await processLine(line)
-  }
+let finalWidget
+try {
+  finalWidget = await buildWidget()
+} catch (error) {
+  console.error(error)
+  finalWidget = buildErrorWidget(error)
 }
 
-// Otherwise, set up normally.
-else {
+Script.setWidget(finalWidget)
+
+// Only show the preview when running inside the app, not on the home screen.
+if (!config.runsInWidget) {
+  if (widgetPreview === "medium") {
+    await finalWidget.presentMedium()
+  } else {
+    await finalWidget.presentLarge()
+  }
+}
+Script.complete()
+
+async function buildWidget() {
+  const items = layouts[widgetFamily]
+  if (!items) {
+    throw t("errors.unsupportedWidgetSize")
+  }
+
+  widget = new ListWidget()
+  externalLink && (widget.url = externalLink)
+
+  widget.setPadding(3, 10, -3, 10)
+  widget.spacing = -1.2
+
+  // Each layout entry is a function. Calling it adds the next row, column or item.
   for (const item of items) {
     await item(currentColumn)
   }
+
+  await applyBackground(widget)
+  return widget
+}
+
+// A minimal widget that explains what went wrong.
+function buildErrorWidget(error) {
+  const errorWidget = new ListWidget()
+  errorWidget.setPadding(14, 14, 14, 14)
+
+  const gradient = new LinearGradient()
+  gradient.colors = [new Color("142C52"), new Color("1B416F")]
+  gradient.locations = [0, 1]
+  errorWidget.backgroundGradient = gradient
+
+  const title = errorWidget.addText("⚠️ " + t("errors.title"))
+  title.font = Font.semiboldSystemFont(14)
+  title.textColor = new Color(palette.warning)
+
+  errorWidget.addSpacer(6)
+
+  const message = errorWidget.addText(String(error && error.message ? error.message : error))
+  message.font = Font.regularSystemFont(12)
+  message.textColor = new Color(palette.textPrimary)
+
+  errorWidget.addSpacer()
+  return errorWidget
 }
 
 /*
@@ -515,148 +550,40 @@ else {
  * ==================
  */
 
-if (imageBackground) {
-  const path = files.joinPath(files.documentsDirectory(), "weather-cal-image-eric")
-  const exists = files.fileExists(path)
+async function applyBackground(target) {
+  if (imageBackground) {
+    const path = files.joinPath(files.documentsDirectory(), filePrefix + "background-image")
+    const exists = files.fileExists(path)
 
-  if (exists && !forceImageUpdate) {
-    widget.backgroundImage = files.readImage(path)
-  } else if (!exists && !forceImageUpdate) {
-    widget.backgroundColor = Color.gray()
-  } else {
-    const img = await Photos.fromLibrary()
-    widget.backgroundImage = img
-    files.writeImage(path, img)
+    // The photo picker needs the app UI, so on the home screen we never ask for a new image.
+    const canPickImage = forceImageUpdate && !config.runsInWidget
+
+    if (canPickImage) {
+      const img = await Photos.fromLibrary()
+      target.backgroundImage = img
+      files.writeImage(path, img)
+    } else if (exists) {
+      target.backgroundImage = files.readImage(path)
+    } else {
+      target.backgroundColor = Color.gray()
+    }
+    return
   }
-} else {
-  let gradient = new LinearGradient()
-  let gradientSettings = await setupGradient()
+
+  const gradient = new LinearGradient()
+  const gradientSettings = await setupGradient()
   gradient.colors = gradientSettings.color()
   gradient.locations = gradientSettings.position()
-
-  widget.backgroundGradient = gradient
-}
-
-Script.setWidget(widget)
-if (["medium", "large"].includes(widgetPreview)) {
-  widget["present" + widgetPreview.charAt(0).toUpperCase() + widgetPreview.slice(1)]()
-}
-Script.complete()
-
-// Processes a single line of ASCII.
-async function processLine(lineInput) {
-  // Because iOS loves adding periods to everything.
-  const line = lineInput.replace(/\.+/g, "")
-
-  // If it's blank, return.
-  if (line.trim() == "") {
-    return
-  }
-
-  // If it's a line, enumerate previous columns (if any) and set up the new row.
-  if (line[0] == "-" && line[line.length - 1] == "-") {
-    if (currentColumns.length > 0) {
-      await enumerateColumns()
-    }
-    rowNeedsSetup = true
-    return
-  }
-
-  // If it's the first content row, finish the row setup.
-  if (rowNeedsSetup) {
-    row(currentColumn)
-    rowNeedsSetup = false
-  }
-
-  // If there's a number, this is a setup row.
-  const setupRow = line.match(/\d+/)
-
-  // Otherwise, it has columns.
-  const items = line.split("|")
-
-  // Iterate through each item.
-  for (var i = 1; i < items.length - 1; i++) {
-    // If the current column doesn't exist, make it.
-    if (!currentColumns[i]) {
-      currentColumns[i] = { items: [] }
-    }
-
-    // Now we have a column to add the items to.
-    const column = currentColumns[i].items
-
-    // Get the current item and its trimmed version.
-    const item = items[i]
-    const trim = item.trim()
-
-    // If it's not a function, figure out spacing.
-    if (!provideFunction(trim)) {
-      // If it's a setup row, whether or not we find the number, we keep going.
-      if (setupRow) {
-        const value = parseInt(trim, 10)
-        if (value) {
-          currentColumns[i].width = value
-        }
-        continue
-      }
-
-      // If it's blank and we haven't already added a space, add one.
-      const prevItem = column[column.length - 1]
-      if (trim == "" && (!prevItem || (prevItem && !prevItem.startsWith("space")))) {
-        column.push("space")
-      }
-
-      // Either way, we're done.
-      continue
-    }
-
-    // Determine the alignment.
-    const index = item.indexOf(trim)
-    const length = item.slice(index, item.length).length
-
-    let align
-    if (index > 0 && length > trim.length) {
-      align = "center"
-    } else if (index > 0) {
-      align = "right"
-    } else {
-      align = "left"
-    }
-
-    // Add the items to the column.
-    column.push(align)
-    column.push(trim)
-  }
-}
-
-// Runs the function names in each column.
-async function enumerateColumns() {
-  if (currentColumns.length > 0) {
-    for (const col of currentColumns) {
-      // If it's null, go to the next one.
-      if (!col) {
-        continue
-      }
-
-      // If there's a width, use the width function.
-      if (col.width) {
-        column(col.width)(currentColumn)
-
-        // Otherwise, create the column normally.
-      } else {
-        column(currentColumn)
-      }
-      for (const item of col.items) {
-        const func = provideFunction(item)()
-        await func(currentColumn)
-      }
-    }
-    currentColumns = []
-  }
+  target.backgroundGradient = gradient
 }
 
 /*
  * LAYOUT FUNCTIONS
  * These functions manage spacing and alignment.
+ *
+ * row, column and space work in two ways:
+ *  - "row(17)" in the layout is called with a number and returns a builder function.
+ *  - "row" without brackets is the builder itself and is called with the current column.
  * =============================================
  */
 
@@ -668,21 +595,16 @@ function row(input = null) {
     currentRow.setPadding(0, 0, 0, 0)
     currentColumn.spacing = 0
 
-    // If input was given, make a column of that size.
+    // If a height was given, give the row a fixed height.
     if (input > 0) {
       currentRow.size = new Size(0, input)
     }
   }
 
-  // If there's no input or it's a number, it's being called in the layout declaration.
   if (!input || typeof input == "number") {
     return makeRow
   }
-
-  // Otherwise, it's being called in the generator.
-  else {
-    makeRow()
-  }
+  makeRow()
 }
 
 // Makes a new column on the widget.
@@ -693,21 +615,16 @@ function column(input = null) {
     currentColumn.setPadding(0, 0, 0, 0)
     currentColumn.spacing = 0
 
-    // If input was given, make a column of that size.
+    // If a width was given, give the column a fixed width.
     if (input > 0) {
       currentColumn.size = new Size(input, 0)
     }
   }
 
-  // If there's no input or it's a number, it's being called in the layout declaration.
   if (!input || typeof input == "number") {
     return makeColumn
   }
-
-  // Otherwise, it's being called in the generator.
-  else {
-    makeColumn()
-  }
+  makeColumn()
 }
 
 // Create an aligned stack to add content to.
@@ -753,42 +670,33 @@ function alignCenter(alignmentStack) {
 
 // This function adds a space, with an optional amount.
 function space(input = null) {
-  // This function adds a spacer with the input width.
   function spacer(column) {
     // If the input is null or zero, add a flexible spacer.
     if (!input || input == 0) {
       column.addSpacer()
-    }
-
-    // Otherwise, add a space with the specified length.
-    else {
+    } else {
       column.addSpacer(input)
     }
   }
 
-  // If there's no input or it's a number, it's being called in the column declaration.
   if (!input || typeof input == "number") {
     return spacer
   }
-
-  // Otherwise, it's being called in the column generator.
-  else {
-    input.addSpacer()
-  }
+  input.addSpacer()
 }
 
 // Change the current alignment to right.
-function right(x) {
+function right() {
   currentAlignment = alignRight
 }
 
 // Change the current alignment to left.
-function left(x) {
+function left() {
   currentAlignment = alignLeft
 }
 
 // Change the current alignment to center.
-function center(x) {
+function center() {
   currentAlignment = alignCenter
 }
 
@@ -800,10 +708,7 @@ function center(x) {
 
 // Set up the gradient for the widget background.
 async function setupGradient() {
-  // Requirements: sunrise
-  if (!solarData) {
-    await setupSolarData()
-  }
+  await ensureSolarData()
 
   let gradient = {
     dawn: {
@@ -905,50 +810,53 @@ async function setupGradient() {
 
 // Set up the locationData object.
 async function setupLocation() {
-  locationData = {}
-  const locationPath = files.joinPath(files.documentsDirectory(), "weather-cal-loc")
+  const locationPath = files.joinPath(files.documentsDirectory(), filePrefix + "location")
+  const hasCachedLocation = files.fileExists(locationPath)
 
-  // If our location is unlocked or cache doesn't exist, ask iOS for location.
-  var readLocationFromFile = false
-  if (!lockLocation || !files.fileExists(locationPath)) {
+  // Ask iOS for the location when it is unlocked or when nothing is cached yet.
+  if (!lockLocation || !hasCachedLocation) {
     try {
       const location = await Location.current()
-      const geocode = await Location.reverseGeocode(location.latitude, location.longitude, locale)
-      locationData.latitude = location.latitude
-      locationData.longitude = location.longitude
-      locationData.locality = geocode[0].locality
-      files.writeString(
-        locationPath,
-        location.latitude + "|" + location.longitude + "|" + locationData.locality
-      )
-    } catch (e) {
-      // If we fail in unlocked mode, read it from the cache.
-      if (!lockLocation) {
-        readLocationFromFile = true
+      let locality = ""
+
+      // Reverse geocoding can fail on its own (e.g. rate limits); the coordinates are still fine.
+      try {
+        const geocode = await Location.reverseGeocode(location.latitude, location.longitude, locale)
+        locality = (geocode && geocode[0] && geocode[0].locality) || ""
+      } catch (e) {
+        console.log("Reverse geocoding failed: " + e)
       }
 
-      // We can't recover if we fail on first run in locked mode.
-      else {
-        return
+      locationData = {
+        latitude: location.latitude,
+        longitude: location.longitude,
+        locality,
       }
+      files.writeString(locationPath, [location.latitude, location.longitude, locality].join("|"))
+      return
+    } catch (e) {
+      console.log("Location.current() failed: " + e)
+      // Fall through and try the cached location below.
     }
   }
 
-  // If our location is locked or we need to read from file, do it.
-  if (lockLocation || readLocationFromFile) {
-    const locationStr = files.readString(locationPath).split("|")
-    locationData.latitude = locationStr[0]
-    locationData.longitude = locationStr[1]
-    locationData.locality = locationStr[2]
+  // Locked location, or GPS failed: use the cached location if there is one.
+  if (!files.fileExists(locationPath)) {
+    // Previously this case silently continued and sent lat=undefined to the API.
+    throw t("errors.noLocation")
+  }
+
+  const [latitude, longitude, locality] = files.readString(locationPath).split("|")
+  locationData = {
+    latitude: parseFloat(latitude),
+    longitude: parseFloat(longitude),
+    locality: locality || "",
   }
 }
 
 // Set up the solarData object.
 async function setupSolarData() {
-  // Requirements: weather
-  if (!weatherData) {
-    await setupWeather()
-  }
+  await ensureWeatherData()
 
   if (!weatherData.current || !weatherData.daily || weatherData.daily.length < 2) {
     throw t("errors.missingSolarData")
@@ -974,6 +882,7 @@ function hasValidWeatherData(data) {
   )
 }
 
+// Accepts both a plain weather object and the debug snapshot format ({ payload: ... }).
 function normalizeWeatherData(data) {
   if (
     data &&
@@ -985,7 +894,7 @@ function normalizeWeatherData(data) {
     return data.payload
   }
 
-  return data 
+  return data
 }
 
 function getWeatherDataError(data, requestError) {
@@ -997,6 +906,10 @@ function getWeatherDataError(data, requestError) {
     return t("errors.weatherApiError") + ": " + requestError.message
   }
 
+  if (requestError) {
+    return t("errors.noOfflineCache")
+  }
+
   return t("errors.invalidWeatherData")
 }
 
@@ -1005,7 +918,7 @@ function saveWeatherResponseSnapshot(data, source) {
     return
   }
 
-  const debugPath = files.joinPath(files.documentsDirectory(), "weather-cal-api-response.json")
+  const debugPath = files.joinPath(files.documentsDirectory(), filePrefix + "api-response.json")
   const snapshot = {
     savedAt: new Date().toISOString(),
     source,
@@ -1020,73 +933,97 @@ function saveWeatherResponseSnapshot(data, source) {
   }
 }
 
-// Set up the weatherData object.
-async function setupWeather() {
-  // Requirements: location
-  if (!locationData) {
-    await setupLocation()
+// Fetch the raw OpenWeather One Call response.
+async function fetchOpenWeather() {
+  let exclude = "minutely"
+  if (!showAlerts) exclude = exclude + ",alerts"
+
+  const weatherReq =
+    "https://api.openweathermap.org/data/3.0/onecall?lat=" +
+    locationData.latitude +
+    "&lon=" +
+    locationData.longitude +
+    "&exclude=" +
+    exclude +
+    "&units=" +
+    weatherSettings.units +
+    "&lang=" +
+    languageCode +
+    "&appid=" +
+    apiKey
+
+  return await new Request(weatherReq).loadJSON()
+}
+
+// Read the last successful response from the cache file, or null.
+function readCachedWeather(cachePath) {
+  if (!files.fileExists(cachePath)) {
+    return null
   }
 
-  // Set up the cache.
-  const cachePath = files.joinPath(files.documentsDirectory(), "weather-cal-cache")
-  const cacheExists = files.fileExists(cachePath)
-  const cacheDate = cacheExists ? files.modificationDate(cachePath) : 0
-  var weatherDataRaw
+  try {
+    const cached = normalizeWeatherData(JSON.parse(files.readString(cachePath)))
+    if (!hasValidWeatherData(cached)) {
+      return null
+    }
+
+    // A cache written with other units would show wrong numbers, so ignore it.
+    if (cached.units && cached.units !== weatherSettings.units) {
+      return null
+    }
+
+    // Older cache files have no fetchedAt; the file date is the next best thing.
+    if (!cached.fetchedAt) {
+      cached.fetchedAt = files.modificationDate(cachePath).getTime()
+    }
+    return cached
+  } catch (e) {
+    console.log("Could not read weather cache: " + e)
+    return null
+  }
+}
+
+// Set up the weatherData object.
+//
+// Flow:
+// 1. Always try the API (iOS refreshes widgets only every ~15 minutes anyway,
+//    so the old 60-second cache practically never hit).
+// 2. On success: remember when the data was fetched and save it as cache.
+// 3. On failure: use the cache, keep its original fetchedAt and mark it as stale.
+//    Before, the fallback stamped old data with the current time, so stale data
+//    looked fresh.
+async function setupWeather() {
+  await ensureLocationData()
+
+  const cachePath = files.joinPath(files.documentsDirectory(), filePrefix + "cache.json")
+  let freshData = null
   let requestError = null
 
-  // If cache exists and it's been less than 60 seconds since last request, use cached data.
-  if (cacheExists && currentDate.getTime() - cacheDate.getTime() < 60000) {
-    const cache = files.readString(cachePath)
-    weatherDataRaw = normalizeWeatherData(JSON.parse(cache))
-    saveWeatherResponseSnapshot(weatherDataRaw, "cache")
-
-    // Otherwise, use the API to get new weather data.
-  } else {
-    try {
-      let exclude = "minutely"
-      if (!showAlerts) exclude = exclude + ",alerts"
-      const weatherReq =
-        "https://api.openweathermap.org/data/3.0/onecall?lat=" +
-        locationData.latitude +
-        "&lon=" +
-        locationData.longitude +
-        "&exclude=" +
-        exclude +
-        "&units=" +
-        weatherSettings.units +
-        "&lang=" +
-        languageCode +
-        "&appid=" +
-        apiKey
-      weatherDataRaw = normalizeWeatherData(await new Request(weatherReq).loadJSON())
-      saveWeatherResponseSnapshot(weatherDataRaw, "api")
-    } catch (e) {
-      requestError = e
-    }
-
-    if (!hasValidWeatherData(weatherDataRaw)) {
-      if (files.fileExists(cachePath)) {
-        weatherDataRaw = normalizeWeatherData(JSON.parse(files.readString(cachePath)))
-        saveWeatherResponseSnapshot(weatherDataRaw, "cache-fallback")
-      }
-
-      if (!hasValidWeatherData(weatherDataRaw)) {
-        throw getWeatherDataError(weatherDataRaw, requestError)
-      }
-    }
-
-    let updateddate = new Date()
-    let hourupdate = updateddate.getHours()
-    let minupdate = updateddate.getMinutes()
-    if (hourupdate <= 9) hourupdate = "0" + hourupdate
-    if (minupdate <= 9) minupdate = "0" + minupdate
-    let updatedstring = hourupdate + ":" + minupdate
-    weatherDataRaw.update = updatedstring
-    files.writeString(cachePath, JSON.stringify(weatherDataRaw))
+  try {
+    freshData = normalizeWeatherData(await fetchOpenWeather())
+    saveWeatherResponseSnapshot(freshData, "api")
+  } catch (e) {
+    requestError = e
   }
 
-  // Store the weather values.
-  weatherData = weatherDataRaw
+  if (hasValidWeatherData(freshData)) {
+    freshData.fetchedAt = Date.now()
+    freshData.units = weatherSettings.units
+    files.writeString(cachePath, JSON.stringify(freshData))
+
+    weatherData = freshData
+    weatherData.fromCache = false
+    return
+  }
+
+  const cached = readCachedWeather(cachePath)
+  if (cached) {
+    weatherData = cached
+    weatherData.fromCache = true
+    return
+  }
+
+  throw getWeatherDataError(freshData, requestError)
 }
 
 async function ensureLocationData() {
@@ -1117,139 +1054,6 @@ async function ensureWeatherAndSolarData() {
  * These functions display items on the widget.
  * ============================================
  */
-
-function provideFunction(name) {
-  const functions = {
-    alerts() {
-      return alerts
-    },
-    center() {
-      return center
-    },
-    clouds() {
-      return clouds
-    },
-    cloudstxt() {
-      return cloudstxt
-    },
-    currentLoc() {
-      return currentLoc
-    },
-    date() {
-      return date
-    },
-    desconly() {
-      return desconly
-    },
-    dewpoint() {
-      return dewpoint
-    },
-    dewpointtxt() {
-      return dewpointtxt
-    },
-    drawdiagram() {
-      return drawdiagram
-    },
-    drawdiagramdaily() {
-      return drawdiagramdaily
-    },
-    feelslike() {
-      return feelslike
-    },
-    feelsliketxt() {
-      return feelsliketxt
-    },
-    humidity() {
-      return humidity
-    },
-    humiditytxt() {
-      return humiditytxt
-    },
-    left() {
-      return left
-    },
-    maxtemp() {
-      return maxtemp
-    },
-    mintemp() {
-      return mintemp
-    },
-    pressure() {
-      return pressure
-    },
-    pressuretxt() {
-      return pressuretxt
-    },
-    rain() {
-      return rain
-    },
-    raintxt() {
-      return raintxt
-    },
-    right() {
-      return right
-    },
-    space() {
-      return space
-    },
-    sunriseonly() {
-      return sunriseonly
-    },
-    sunriseonlytxt() {
-      return sunriseonlytxt
-    },
-    sunsetonly() {
-      return sunsetonly
-    },
-    sunsetonlytxt() {
-      return sunsetonlytxt
-    },
-    updatedtime() {
-      return updatedtime
-    },
-    UVIndex() {
-      return UVIndex
-    },
-    UVIndextxt() {
-      return UVIndextxt
-    },
-    wind() {
-      return wind
-    },
-    windtxt() {
-      return windtxt
-    },
-  }
-
-  return functions[name]
-}
-
-// Display the date on the widget.
-async function date(column) {
-  // Set up the date formatter and set its locale.
-  let df = new DateFormatter()
-  df.locale = locale
-
-  if (dateSettings.staticDateSize == "small") {
-    let dateStack = align(column)
-    dateStack.setPadding(padding, padding, padding, padding)
-
-    df.dateFormat = dateSettings.smallDateFormat
-    let dateText = provideText(df.string(currentDate), dateStack, textFormat.smallDate)
-
-    // Otherwise, show the large date.
-  } else {
-    let dateOneStack = align(column)
-    df.dateFormat = dateSettings.largeDateLineOne
-    let dateOne = provideText(df.string(currentDate), dateOneStack, textFormat.largeDate1)
-    dateOneStack.setPadding(padding / 2, padding, 0, padding)
-
-    let dateTwoStack = align(column)
-    df.dateFormat = dateSettings.largeDateLineTwo
-    let dateTwo = provideText(df.string(currentDate), dateTwoStack, textFormat.largeDate2)
-    dateTwoStack.setPadding(0, padding, padding, padding)
-  }
-}
 
 async function drawdiagram(column) {
   await ensureWeatherAndSolarData()
@@ -1343,7 +1147,7 @@ async function feelslike(column) {
 async function rain(column) {
   return renderTextItem(column, {
     ensure: ensureWeatherData,
-    text: () => Math.round(100 * weatherData.hourly[0].pop).toString() + "%",
+    text: () => Math.round(100 * (weatherData.hourly[0].pop || 0)).toString() + "%",
     format: textFormat.databtm,
     rightAlign: true,
   })
@@ -1388,11 +1192,11 @@ async function wind(column) {
   })
 }
 
-// Current UV Index value.
+// Current UV Index, rounded (the API returns values like 3.47).
 async function UVIndex(column) {
   return renderTextItem(column, {
     ensure: ensureWeatherData,
-    text: () => weatherData.current.uvi.toString(),
+    text: () => Math.round(weatherData.current.uvi || 0).toString(),
     format: textFormat.databtm,
   })
 }
@@ -1406,12 +1210,18 @@ async function clouds(column) {
   })
 }
 
-// Timestamp of the last weather data refresh.
+// Time of the last successful weather download.
+// When the API failed and we fall back to the cache, it is shown with ⚠️ in the
+// warning color, so you can see the data is old. (This replaces the old offline()
+// item, which made an extra request to openweathermap.org on every refresh.)
 async function updatedtime(column) {
   return renderTextItem(column, {
     ensure: ensureWeatherData,
-    text: () => t("labels.update") + weatherData.update,
-    format: textFormat.updatetxt,
+    text: () => {
+      const prefix = weatherData.fromCache ? "⚠️ " : ""
+      return prefix + t("labels.update") + " " + formatUpdateTime(new Date(weatherData.fetchedAt))
+    },
+    format: () => (weatherData.fromCache ? textFormat.updatewarning : textFormat.updatetxt),
     paddingValues: [0, padding, 0, 0],
   })
 }
@@ -1436,7 +1246,7 @@ async function alerts(column) {
           formatAdditionalAlertText(additionalAlertCount)
       }
 
-      const alert = provideText(alertText, alertStack, textFormat.alertstxt)
+      provideText(alertText, alertStack, textFormat.alertstxt)
     }
   }
 }
@@ -1491,80 +1301,6 @@ async function cloudstxt(column) {
   return renderInfoLabel(column, "labels.clouds")
 }
 
-// Show the sunrise or sunset time.
-async function sunrise(column) {
-  // Requirements: sunrise
-  await ensureSolarData()
-
-  const sunrise = solarData.sunrise
-  const sunset = solarData.sunset
-  const tomorrow = solarData.tomorrow
-  const current = currentDate.getTime()
-
-  const showWithin = sunriseSettings.showWithin
-  const closeToSunrise = closeTo(sunrise) <= showWithin
-  const closeToSunset = closeTo(sunset) <= showWithin
-
-  // If we only show sometimes and we're not close, return.
-  if (showWithin > 0 && !closeToSunrise && !closeToSunset) {
-    return
-  }
-
-  // Otherwise, determine which time to show.
-  let timeToShow, symbolName
-  const halfHour = 30 * 60 * 1000
-
-  // If we're between sunrise and sunset, show the sunset.
-  if (current > sunrise + halfHour && current < sunset + halfHour) {
-    symbolName = "sunset.fill"
-    timeToShow = sunset
-  }
-
-  // Otherwise, show a sunrise.
-  else {
-    symbolName = "sunrise.fill"
-    timeToShow = current > sunset ? tomorrow : sunrise
-  }
-
-  // Set up the stack.
-  const sunriseStack = align(column)
-  sunriseStack.setPadding(padding / 2, padding, padding / 2, padding)
-  sunriseStack.layoutHorizontally()
-  sunriseStack.centerAlignContent()
-
-  sunriseStack.addSpacer(padding * 0.3)
-
-  // Add the correct symbol.
-  const symbol = sunriseStack.addImage(SFSymbol.named(symbolName).image)
-  symbol.imageSize = new Size(22, 22)
-  tintIcon(symbol, textFormat.sunrise)
-
-  sunriseStack.addSpacer(padding)
-
-  // Add the time.
-  const timeText = formatTime(new Date(timeToShow))
-  const time = provideText(timeText, sunriseStack, textFormat.sunrise)
-}
-
-// Allow for either term to be used.
-async function sunset(column) {
-  return await sunrise(column)
-}
-
-async function offline(column) {
-  let offline = false
-  try {
-    await new Request("https://openweathermap.org").load()
-  } catch (e) {
-    offline = true
-  }
-
-  let offlineStack = align(column)
-
-  let offlineIndicator = provideText(offline ? "⚠️" : "", offlineStack, textFormat.warning)
-  offlineIndicator.rightAlignText()
-}
-
 /*
  * HELPER FUNCTIONS
  * These functions perform duties for other functions.
@@ -1608,7 +1344,8 @@ function createItemStack(column, options = {}) {
     stack.centerAlignContent()
   }
 
-  if (options.applyWeatherUrl) {
+  // A custom externalLink wins over the weather.com default for every tap target.
+  if (options.applyWeatherUrl && !externalLink) {
     applyWeatherPageUrl(stack)
   }
 
@@ -1619,6 +1356,8 @@ function createItemStack(column, options = {}) {
   return stack
 }
 
+// Renders one text item. text and format may be values or functions;
+// functions are evaluated after the data has been loaded via options.ensure.
 async function renderTextItem(column, options) {
   if (options.ensure) {
     await options.ensure()
@@ -1626,7 +1365,8 @@ async function renderTextItem(column, options) {
 
   const stack = createItemStack(column, options)
   const textValue = typeof options.text === "function" ? options.text() : options.text
-  const textItem = provideText(textValue, stack, options.format)
+  const format = typeof options.format === "function" ? options.format() : options.format
+  const textItem = provideText(textValue, stack, format)
 
   if (options.rightAlign || currentAlignment === alignRight) {
     textItem.rightAlignText()
@@ -1719,15 +1459,6 @@ function formatAdditionalAlertText(count) {
   return count === 1 ? t("alerts.additionalOne") : t("alerts.additionalMany")
 }
 
-// Format the time for a Date input.
-function formatTime(date) {
-  let df = new DateFormatter()
-  df.locale = locale
-  df.useNoDateStyle()
-  df.useShortTimeStyle()
-  return df.string(date)
-}
-
 function formatWidgetTime(date) {
   if (_12Hours) {
     let df = new DateFormatter()
@@ -1740,6 +1471,19 @@ function formatWidgetTime(date) {
   // Zero-pad minutes so e.g. 9:05 is shown correctly instead of "9:5".
   const mm = String(date.getMinutes()).padStart(2, "0")
   return date.getHours() + ":" + mm
+}
+
+// Like formatWidgetTime, but adds the date when the data is not from today
+// (e.g. "02.12. 18:40"), so an old cache is easy to spot.
+function formatUpdateTime(date) {
+  const time = formatWidgetTime(date)
+  if (isSameDay(date, currentDate)) {
+    return time
+  }
+
+  const dd = String(date.getDate()).padStart(2, "0")
+  const mo = String(date.getMonth() + 1).padStart(2, "0")
+  return languageCode === "de" ? dd + "." + mo + ". " + time : mo + "/" + dd + " " + time
 }
 
 function formatPressureValue() {
@@ -1757,12 +1501,19 @@ function formatPressureValue() {
 }
 
 function formatWindValue() {
-  const windDirection = getWindDirection(weatherData.current.wind_deg)
-  const unit = weatherSettings.units === "imperial" ? " mph " : " m/s "
-  return Math.round(weatherData.current.wind_speed).toString() + unit + windDirection
+  const unit = weatherSettings.units === "imperial" ? " mph" : " m/s"
+  const speed = Math.round(weatherData.current.wind_speed).toString() + unit
+
+  // Without a direction we show only the speed (before: "4 m/s undefined").
+  const direction = getWindDirection(weatherData.current.wind_deg)
+  return direction ? speed + " " + direction : speed
 }
 
 function getWindDirection(degrees) {
+  if (typeof degrees !== "number" || isNaN(degrees)) {
+    return ""
+  }
+
   const directions = strings.windDirections
   const normalizedDegrees = ((degrees % 360) + 360) % 360
   const directionIndex = Math.round(normalizedDegrees / 22.5) % directions.length
@@ -1820,11 +1571,6 @@ function provideText(string, container, format) {
   return textItem
 }
 
-function tintIcon(icon, format) {
-  const tintColor = format.color || textFormat.defaultText.color
-  icon.tintColor = new Color(tintColor, format.opacity ?? 1)
-}
-
 function getDiagramStep(segmentCount) {
   if (segmentCount <= 0) {
     return 0
@@ -1842,22 +1588,25 @@ function buildHourlyDiagramModel() {
   const heightDiff = diagramSettings.shared.heightDiff
   const segmentCount = getAvailableSegmentCount(hoursToShow, weatherData.hourly.length)
   const spacing = getDiagramStep(segmentCount)
-  let min, max
-  for (let i = 0; i <= segmentCount; i++) {
-    const temp = shouldRound(roundedGraph, weatherData.hourly[i].temp)
-    min = temp < min || min == undefined ? temp : min
-    max = temp > max || max == undefined ? temp : max
-  }
 
+  // The first point ("Now") shows the current temperature, not hourly[0].temp.
+  // So the scale must be computed from exactly the values we draw, otherwise
+  // the line can run out of the chart when both values differ.
+  const temps = []
+  for (let i = 0; i <= segmentCount; i++) {
+    const value = i == 0 ? weatherData.current.temp : weatherData.hourly[i].temp
+    temps.push(shouldRound(roundedGraph, value))
+  }
+  const min = Math.min(...temps)
+  const max = Math.max(...temps)
   const diff = max - min
 
   const points = []
   for (let i = 0; i <= segmentCount; i++) {
     const hourData = weatherData.hourly[i]
-    const nextHourTemp = shouldRound(roundedGraph, weatherData.hourly[i + 1].temp)
     const currentTemp = i == 0 ? weatherData.current.temp : hourData.temp
-    const delta = diff > 0 ? (shouldRound(roundedGraph, currentTemp) - min) / diff : 0.5
-    const nextDelta = diff > 0 ? (nextHourTemp - min) / diff : 0.5
+    const delta = diff > 0 ? (temps[i] - min) / diff : 0.5
+    const nextDelta = i < segmentCount && diff > 0 ? (temps[i + 1] - min) / diff : 0.5
     const dayData = findDailyDataForEpoch(hourData.dt)
     const isNightMode = hourData.dt > dayData.sunset || hourData.dt < dayData.sunrise
     const condition = i == 0 ? weatherData.current.weather[0].id : hourData.weather[0].id
@@ -2307,8 +2056,9 @@ function symbolForCondition(cond) {
   // Find out the first digit.
   let conditionDigit = Math.floor(cond / 100)
 
-  // Get the symbol.
-  let sfs = SFSymbol.named(symbols[conditionDigit]())
+  // Get the symbol (unknown codes fall back to a plain cloud).
+  const symbolName = symbols[conditionDigit] ? symbols[conditionDigit]() : "cloud.fill"
+  let sfs = SFSymbol.named(symbolName)
   sfs.applyFont(Font.systemFont(34))
   return sfs.image
 }

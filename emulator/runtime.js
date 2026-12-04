@@ -165,7 +165,8 @@ function widgetSizeForFamily(family, overrides = {}) {
   const override = overrides?.[normalizedFamily]
 
   return {
-    width: Number.isFinite(override?.width) && override.width > 0 ? override.width : fallbackSize.width,
+    width:
+      Number.isFinite(override?.width) && override.width > 0 ? override.width : fallbackSize.width,
     height:
       Number.isFinite(override?.height) && override.height > 0
         ? override.height
@@ -574,9 +575,12 @@ class DrawContext {
   }
 
   getImage() {
-    const displayWidth = this.respectScreenScale ? this.canvas.width / this._screenScale : this.canvas.width
-    const displayHeight =
-      this.respectScreenScale ? this.canvas.height / this._screenScale : this.canvas.height
+    const displayWidth = this.respectScreenScale
+      ? this.canvas.width / this._screenScale
+      : this.canvas.width
+    const displayHeight = this.respectScreenScale
+      ? this.canvas.height / this._screenScale
+      : this.canvas.height
 
     return {
       type: "canvas-image",
@@ -880,6 +884,8 @@ function buildMockWeather(options) {
       clouds: 38,
       uvi: 2.9,
       wind_speed: 4.2,
+      wind_deg: 245,
+      wind_gust: 9.1,
       weather: [{ id: 800, description: "klar" }],
     },
     hourly,
@@ -1117,6 +1123,9 @@ class Runtime {
       Script,
       importModule,
       config: {
+        // The emulator renders the home screen widget, so runsInWidget is true and
+        // the script uses widgetFamily (not its widgetPreview setting).
+        runsInWidget: true,
         widgetFamily: runtime.options.widgetFamily,
       },
       setTimeout,
