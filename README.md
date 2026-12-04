@@ -92,17 +92,21 @@ let locale = "de"
 
 ```javascript
 const externalLink = ""
-const lockLocation = true
+const lockLocation = false
 ```
 
 - externalLink opens a custom URL when the widget is tapped.
-- lockLocation keeps the first successful GPS result and reuses it later.
+- lockLocation `false` (default) asks GPS on every update and falls back to the last known
+  location if GPS fails. For this the widget needs location access: iOS Settings → Scriptable →
+  Location → "While Using the App or Widgets".
+- lockLocation `true` keeps the first successful GPS result. To pick a new place, delete
+  `weatherline-location` in Scriptable's documents folder.
 
-Example:
+Example for a fixed home location:
 
 ```javascript
 const externalLink = "https://weather.com/"
-const lockLocation = false
+const lockLocation = true
 ```
 
 ### Refresh Interval
@@ -266,7 +270,7 @@ System font values include:
 ```javascript
 const weatherProvider = "openmeteo"
 let locale = ""
-const lockLocation = true
+const lockLocation = false
 const widgetPreview = "large"
 const imageBackground = false
 const hoursToShow = 12
@@ -310,7 +314,8 @@ const forceImageUpdate = false
 - If a live request fails, the widget falls back to that cache. The update time then shows
   ⚠️ and the time (and date, if not today) of the last successful download.
 - If no cache exists either, the widget shows a short error message instead of crashing.
-- With lockLocation enabled, the first successful location is stored and reused.
+- The last successful location is stored. With lockLocation enabled it is reused forever,
+  otherwise only when GPS fails.
 - Files in Scriptable's documents folder start with `weatherline-`. Older versions used
   `weather-cal-`, which collided with the Weather Cal widget; those old files can be deleted.
 - Medium widgets show the header and the hourly chart, large widgets everything.

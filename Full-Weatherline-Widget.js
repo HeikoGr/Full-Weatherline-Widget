@@ -40,9 +40,11 @@ let locale = ""
 // Leave blank to open the default weather.com page for your location.
 const externalLink = ""
 
-// true  = GPS is only read once, then the result is cached.
-// false = location is refreshed on every widget update.
-const lockLocation = true
+// false = location is refreshed on every widget update (default). If GPS fails,
+//         the last known location is used.
+// true  = GPS is only read once, then that location is kept until the file
+//         "weatherline-location" in Scriptable's documents is deleted.
+const lockLocation = false
 
 // Preview size when running the script directly in the Scriptable app.
 // Has no effect on the actual home screen widget. Values: "large" | "medium"
