@@ -369,7 +369,12 @@ Useful options include:
 - widgetSizes.large
 - widgetSizes.medium
 - widgetSizes.small
+- device: iPhone screen size in points, sets the widget sizes (e.g. `"402x874"` for iPhone 16 Pro / 17 Pro,
+  `"393x852"`, `"430x932"`; see `DEVICE_WIDGET_SIZES` in `emulator/runtime.js`). `widgetSizes` overrides single values.
+- font: `"auto"` uses SF Pro on Apple devices and Inter elsewhere, `"inter"` always uses Inter
 - useMockWeather (mock answers for OpenWeather, Open-Meteo and Bright Sky)
+- mockScenario: `"sunny"`, `"rain"`, `"snow"` or `"storm"` (see `emulator/mock-weather.js`)
+- now: fixed start time such as `"2026-12-03T21:30"` to preview night, dawn or sunset; `null` uses the real time
 - showAlerts (adds a mock alert)
 - keychain (optional key/value pairs for the Keychain stub)
 
@@ -380,6 +385,15 @@ The watch mode rebuilds when these files change:
 - Full-Weatherline-Widget.js
 - emulator.config.json
 - JavaScript files inside emulator/
+
+### How Close Is The Preview?
+
+- Text is cut with "…" when it does not fit, like on iOS.
+- The font is Inter, a free font with nearly the same proportions as Apple's SF Pro
+  (SF Pro may not be distributed in a public repository). Measured against a real iPhone
+  screenshot, label widths differ by about one point. On a Mac the HTML preview uses the
+  real system font.
+- Weather icons are approximated with Lucide icons instead of SF Symbols.
 
 ### Limitations
 

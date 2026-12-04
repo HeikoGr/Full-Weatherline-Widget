@@ -147,13 +147,13 @@ Not listed as separate rows:
 
 ### Drawing and Symbols
 
-| API         | Relevant Members                                                                                                                                                                                                                               | Status | Short Note                                                |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------- |
-| DrawContext | `size`, `opaque`, `respectScreenScale`, `setTextAlignedCenter`, `setFont`, `setTextColor`, `setFillColor`, `setStrokeColor`, `setLineWidth`, `addPath`, `fillPath`, `strokePath`, `drawText`, `drawTextInRect`, `drawImageAtPoint`, `getImage` | ○      | Enough for charts, not a full Scriptable drawing pipeline |
-| Path        | `move`, `addLine`, `addRoundedRect`, `addEllipse`                                                                                                                                                                                              | ○      | Only required primitives                                  |
-| SFSymbol    | `named`, `applyFont`, `image`                                                                                                                                                                                                                  | ○      | Visual output is approximated, not native                 |
-| Color       | constructor, `gray`, `black`, `white`                                                                                                                                                                                                          | ○      | Many Scriptable color helpers are missing                 |
-| Font        | system font family and weights                                                                                                                                                                                                                 | ○      | Good approximation, but no iOS font metric parity         |
+| API         | Relevant Members                                                                                                                                                                                                                               | Status | Short Note                                                                           |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------ |
+| DrawContext | `size`, `opaque`, `respectScreenScale`, `setTextAlignedCenter`, `setFont`, `setTextColor`, `setFillColor`, `setStrokeColor`, `setLineWidth`, `addPath`, `fillPath`, `strokePath`, `drawText`, `drawTextInRect`, `drawImageAtPoint`, `getImage` | ○      | Enough for charts, not a full Scriptable drawing pipeline                            |
+| Path        | `move`, `addLine`, `addRoundedRect`, `addEllipse`                                                                                                                                                                                              | ○      | Only required primitives                                                             |
+| SFSymbol    | `named`, `applyFont`, `image`                                                                                                                                                                                                                  | ○      | Visual output is approximated, not native                                            |
+| Color       | constructor, `gray`, `black`, `white`                                                                                                                                                                                                          | ○      | Many Scriptable color helpers are missing                                            |
+| Font        | system font family and weights                                                                                                                                                                                                                 | ○      | Inter (SF Pro on Apple devices in the HTML preview); widths within about 1 pt of iOS |
 
 ### Data, Cache, and Environment
 
@@ -172,15 +172,15 @@ Not listed as separate rows:
 
 ## Known Technical Deviations
 
-| Area                | Deviation                                                         |
-| ------------------- | ----------------------------------------------------------------- |
-| Rendering           | HTML and CSS preview instead of the real iOS widget engine        |
-| Typography          | No true iOS font metrics and no native text layout stack          |
-| Symbols             | SF Symbols are approximated                                       |
-| DrawContext         | No full Scriptable compositing or image-processing support        |
-| Location and Photos | Config-based or placeholder behavior instead of native OS dialogs |
-| config              | Only a very small subset of the real script context               |
-| Presentation        | `presentLarge`, `presentMedium`, and `presentSmall` are no-op     |
+| Area                | Deviation                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| Rendering           | HTML and CSS preview instead of the real iOS widget engine                                      |
+| Typography          | Inter instead of SF Pro; text is cut with an ellipsis like iOS, but no native text layout stack |
+| Symbols             | SF Symbols are approximated                                                                     |
+| DrawContext         | No full Scriptable compositing or image-processing support                                      |
+| Location and Photos | Config-based or placeholder behavior instead of native OS dialogs                               |
+| config              | Only a very small subset of the real script context                                             |
+| Presentation        | `presentLarge`, `presentMedium`, and `presentSmall` are no-op                                   |
 
 ## Emulator-Specific Extra Features
 

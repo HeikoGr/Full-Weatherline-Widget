@@ -4,25 +4,23 @@ const path = require("path")
 const vm = require("vm")
 
 const { createCanvas, GlobalFonts } = require("@napi-rs/canvas")
+const { buildMockOpenWeather, buildMockOpenMeteo, buildMockDwdAlerts } = require("./mock-weather")
 
 const rootDir = path.resolve(__dirname, "..")
 const lucideFontPath = path.join(rootDir, "node_modules", "lucide-static", "font", "lucide.ttf")
-const openSansRegularFontPath = path.join(
-  rootDir,
-  "node_modules",
-  "@fontsource",
-  "open-sans",
-  "files",
-  "open-sans-latin-400-normal.woff"
-)
-const openSansBoldFontPath = path.join(
-  rootDir,
-  "node_modules",
-  "@fontsource",
-  "open-sans",
-  "files",
-  "open-sans-latin-700-normal.woff"
-)
+// Text font for the emulator: Inter, a free font that is very close to Apple's
+// SF Pro (same proportions, similar width). SF Pro itself may not be shipped in a
+// public repository. In the HTML preview, Apple devices use the real system font.
+const INTER_WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 900]
+const interFontPath = (weight) =>
+  path.join(
+    rootDir,
+    "node_modules",
+    "@fontsource",
+    "inter",
+    "files",
+    `inter-latin-${weight}-normal.woff`
+  )
 const lucideCodepointsPath = path.join(
   rootDir,
   "node_modules",
@@ -32,6 +30,7 @@ const lucideCodepointsPath = path.join(
 )
 let lucideFontRegistered = false
 let emulatorTextFontsRegistered = false
+let interFontFaceCss = null
 let lucideCodepoints = null
 
 const DEFAULT_DRAW_CONTEXT_SCALE = 2
@@ -41,6 +40,66 @@ const DEFAULT_WIDGET_SIZES = {
   medium: { width: 360, height: 170 },
   small: { width: 170, height: 170 },
 }
+
+// Widget sizes in points per iPhone screen size (portrait), from Apple's Human Interface
+// Guidelines. Choose one with "device" in emulator.config.json.
+// "402x874" (iPhone 16 Pro / 17 Pro / 17) is not in Apple's table; its large size was
+// measured from a home screen screenshot, medium and small are scaled from that.
+const DEVICE_WIDGET_SIZES = {
+  "440x956": { small: [170, 170], medium: [364, 170], large: [364, 382] },
+  "430x932": { small: [170, 170], medium: [364, 170], large: [364, 382] },
+  "428x926": { small: [170, 170], medium: [364, 170], large: [364, 382] },
+  "414x896": { small: [169, 169], medium: [360, 169], large: [360, 379] },
+  "402x874": { small: [164, 164], medium: [350, 164], large: [350, 366] },
+  "393x852": { small: [158, 158], medium: [338, 158], large: [338, 354] },
+  "390x844": { small: [158, 158], medium: [338, 158], large: [338, 354] },
+  "375x812": { small: [155, 155], medium: [329, 155], large: [329, 345] },
+}
+
+// Resolves "device" and "widgetSizes" from the config. widgetSizes wins, so single
+// values can still be overridden.
+function resolveWidgetSizes(options) {
+  const preset = DEVICE_WIDGET_SIZES[options.device]
+  if (options.device && !preset) {
+    console.warn(
+      `Unbekanntes Geraet "${options.device}". Bekannt: ${Object.keys(DEVICE_WIDGET_SIZES).join(", ")}`
+    )
+  }
+
+  const fromPreset = {}
+  for (const [family, [width, height]] of Object.entries(preset || {})) {
+    fromPreset[family] = { width, height }
+  }
+  return { ...fromPreset, ...(options.widgetSizes || {}) }
+}
+
+// The emulator clock. With "now" in the config (e.g. "2026-12-03T21:30") the widget
+// sees that time; the clock keeps running from there.
+function createClock(nowOption) {
+  const parsed = nowOption ? new Date(nowOption).getTime() : NaN
+  const offset = Number.isFinite(parsed) ? parsed - Date.now() : 0
+  return { now: () => Date.now() + offset }
+}
+
+// A Date class for the script sandbox that follows the emulator clock.
+function createSandboxDate(clock) {
+  return class EmulatorDate extends Date {
+    constructor(...args) {
+      if (args.length === 0) {
+        super(clock.now())
+      } else {
+        super(...args)
+      }
+    }
+
+    static now() {
+      return clock.now()
+    }
+  }
+}
+
+// Font mode of the HTML currently being rendered ("auto" or "inter").
+let currentFontMode = "auto"
 
 const SYMBOL_GLYPHS = {
   "cloud.bolt.rain.fill": "⛈",
@@ -91,20 +150,54 @@ function ensureLucideFontRegistered() {
   }
 }
 
+// Registers one canvas font family per weight ("EmulatorInter400", ...).
 function ensureEmulatorTextFontsRegistered() {
   if (emulatorTextFontsRegistered) {
     return
   }
 
-  if (fsSync.existsSync(openSansRegularFontPath)) {
-    GlobalFonts.registerFromPath(openSansRegularFontPath, "EmulatorOpenSansRegular")
-  }
-
-  if (fsSync.existsSync(openSansBoldFontPath)) {
-    GlobalFonts.registerFromPath(openSansBoldFontPath, "EmulatorOpenSansBold")
+  for (const weight of INTER_WEIGHTS) {
+    if (fsSync.existsSync(interFontPath(weight))) {
+      GlobalFonts.registerFromPath(interFontPath(weight), `EmulatorInter${weight}`)
+    }
   }
 
   emulatorTextFontsRegistered = true
+}
+
+// Nearest available Inter weight for a CSS weight ("600" -> 600).
+function interWeight(weight) {
+  const value = Number(weight) || 400
+  return INTER_WEIGHTS.reduce((best, w) =>
+    Math.abs(w - value) < Math.abs(best - value) ? w : best
+  )
+}
+
+// @font-face rules with Inter embedded as data URIs, so the preview HTML works offline
+// and without a server.
+function getInterFontFaceCss() {
+  if (interFontFaceCss !== null) {
+    return interFontFaceCss
+  }
+
+  interFontFaceCss = [300, 400, 500, 600, 700]
+    .filter((weight) => fsSync.existsSync(interFontPath(weight)))
+    .map((weight) => {
+      const data = fsSync.readFileSync(interFontPath(weight)).toString("base64")
+      return `@font-face { font-family: "Emulator Inter"; font-weight: ${weight}; src: url(data:font/woff;base64,${data}) format("woff"); }`
+    })
+    .join("\n")
+  return interFontFaceCss
+}
+
+// CSS font stack for Scriptable's system font in the HTML preview.
+// "auto": SF Pro on Apple devices (-apple-system), Inter everywhere else.
+// "inter": always Inter, so the preview looks the same on every computer.
+function systemFontStack(fontMode) {
+  // Single quotes: this ends up inside a style="..." attribute.
+  return fontMode === "inter"
+    ? `'Emulator Inter', sans-serif`
+    : `-apple-system, BlinkMacSystemFont, 'Emulator Inter', sans-serif`
 }
 
 function getLucideCodepoints() {
@@ -137,7 +230,7 @@ function fontCss(font, overrideFamily = null) {
   if (!overrideFamily) {
     if (font.name === "system-ui") {
       ensureEmulatorTextFontsRegistered()
-      const family = Number(font.weight) >= 600 ? "EmulatorOpenSansBold" : "EmulatorOpenSansRegular"
+      const family = `EmulatorInter${interWeight(font.weight)}`
       return `${font.style} ${font.weight} ${font.size}px ${family}`
     }
 
@@ -813,221 +906,24 @@ function serializeImage(image) {
   return image
 }
 
-function buildMockWeather(options) {
-  const now = new Date()
-  const currentHour = new Date(now)
-  currentHour.setMinutes(0, 0, 0)
-
-  const currentTemp = 12
-  const baseConditions = [800, 801, 802, 500, 500, 803, 800, 800, 801, 500, 803, 804]
-
-  const hourly = Array.from({ length: 24 }, (_, index) => {
-    const timestamp = new Date(currentHour.getTime() + index * 60 * 60 * 1000)
-    const temp = 10 + Math.sin((index / 24) * Math.PI * 2) * 5 + (index > 12 ? -1 : 1)
-    return {
-      dt: Math.floor(timestamp.getTime() / 1000),
-      temp,
-      dew_point: temp - 2,
-      humidity: 65 + (index % 4) * 6,
-      pressure: 1012 + (index % 5),
-      clouds: 10 + ((index * 13) % 70),
-      uvi: Math.max(0, 4 - Math.abs(12 - index) * 0.4),
-      wind_speed: 3.1 + (index % 5) * 0.8,
-      pop: index % 5 === 0 ? 0.45 : 0.12,
-      // Rain amounts for the hours with rain conditions (500), so the chart shows bars.
-      rain:
-        baseConditions[index % baseConditions.length] === 500
-          ? { "1h": 0.4 + index * 0.3 }
-          : undefined,
-      weather: [
-        {
-          id: baseConditions[index % baseConditions.length],
-          description: index < 8 ? "klar" : "leicht bewoelkt",
-        },
-      ],
-    }
-  })
-
-  const daily = Array.from({ length: 8 }, (_, index) => {
-    const date = new Date(now)
-    date.setDate(now.getDate() + index)
-    const max = 12 + Math.sin(index * 0.8) * 4
-    const min = max - 6 - (index % 2)
-    return {
-      dt: Math.floor(date.getTime() / 1000),
-      sunrise: Math.floor(
-        new Date(date.getFullYear(), date.getMonth(), date.getDate(), 6, 45).getTime() / 1000
-      ),
-      sunset: Math.floor(
-        new Date(date.getFullYear(), date.getMonth(), date.getDate(), 18, 20).getTime() / 1000
-      ),
-      temp: {
-        min,
-        max,
-      },
-      pop: index % 3 === 0 ? 0.35 : 0.1,
-      weather: [
-        {
-          id: baseConditions[(index + 2) % baseConditions.length],
-          description: index % 2 === 0 ? "teilweise sonnig" : "bedeckt",
-        },
-      ],
-    }
-  })
-
-  // Minute-by-minute rain for the next hour: dry for 25 minutes, then rain.
-  const minutely = Array.from({ length: 61 }, (_, index) => ({
-    dt: Math.floor(now.getTime() / 60000) * 60 + index * 60,
-    precipitation: index >= 25 ? 1.2 : 0,
-  }))
-
-  return {
-    lat: options.location.latitude,
-    lon: options.location.longitude,
-    timezone: "Europe/Berlin",
-    minutely,
-    current: {
-      dt: Math.floor(now.getTime() / 1000),
-      sunrise: daily[0].sunrise,
-      sunset: daily[0].sunset,
-      temp: currentTemp,
-      feels_like: 10,
-      dew_point: 7,
-      humidity: 72,
-      pressure: 1014,
-      clouds: 38,
-      uvi: 2.9,
-      wind_speed: 4.2,
-      wind_deg: 245,
-      wind_gust: 9.1,
-      weather: [{ id: 800, description: "klar" }],
-    },
-    hourly,
-    daily,
-    alerts: options.showAlerts
-      ? [{ event: "Mock Alert", description: "Regen am Abend moeglich." }]
-      : undefined,
-  }
-}
-
-// Open-Meteo answers with one array per variable. We derive it from the OpenWeather
-// mock above, so both data sources show the same mock weather in the preview.
-const OPENWEATHER_TO_WMO = { 800: 0, 801: 1, 802: 2, 803: 3, 804: 3, 500: 61 }
-
-function buildMockOpenMeteo(options) {
-  const owm = buildMockWeather(options)
-  const wmo = (entry) => OPENWEATHER_TO_WMO[entry.weather[0].id] ?? 3
-  const nowSeconds = Math.floor(Date.now() / 1000)
-  const quarterStart = Math.floor(nowSeconds / 900) * 900
-
-  return {
-    latitude: owm.lat,
-    longitude: owm.lon,
-    timezone: owm.timezone,
-    current: {
-      time: owm.current.dt,
-      temperature_2m: owm.current.temp,
-      apparent_temperature: owm.current.feels_like,
-      relative_humidity_2m: owm.current.humidity,
-      dew_point_2m: owm.current.dew_point,
-      pressure_msl: owm.current.pressure,
-      cloud_cover: owm.current.clouds,
-      uv_index: owm.current.uvi,
-      wind_speed_10m: owm.current.wind_speed,
-      wind_direction_10m: owm.current.wind_deg,
-      wind_gusts_10m: owm.current.wind_gust,
-      weather_code: wmo(owm.current),
-    },
-    hourly: {
-      time: owm.hourly.map((hour) => hour.dt),
-      temperature_2m: owm.hourly.map((hour) => hour.temp),
-      // Open-Meteo stores sum and probability of the preceding hour, so shift both by one.
-      precipitation_probability: owm.hourly.map((hour, index) =>
-        index === 0 ? 0 : Math.round(owm.hourly[index - 1].pop * 100)
-      ),
-      precipitation: owm.hourly.map((hour, index) =>
-        index === 0 ? 0 : (owm.hourly[index - 1].rain || {})["1h"] || 0
-      ),
-      weather_code: owm.hourly.map(wmo),
-    },
-    daily: {
-      time: owm.daily.map((day) => day.dt),
-      temperature_2m_max: owm.daily.map((day) => day.temp.max),
-      temperature_2m_min: owm.daily.map((day) => day.temp.min),
-      weather_code: owm.daily.map(wmo),
-      sunrise: owm.daily.map((day) => day.sunrise),
-      sunset: owm.daily.map((day) => day.sunset),
-    },
-    // Dry for the next 30 minutes, then rain (values are 15-minute sums in mm).
-    minutely_15: {
-      time: Array.from({ length: 10 }, (_, index) => quarterStart + index * 900),
-      precipitation: Array.from({ length: 10 }, (_, index) => (index >= 3 ? 0.3 : 0)),
-    },
-  }
-}
-
-function buildMockDwdAlerts(options) {
-  if (!options.showAlerts) {
-    return { alerts: [] }
-  }
-
-  return {
-    alerts: [
-      {
-        status: "actual",
-        event_de: "STURMBÖEN",
-        event_en: "GALE-FORCE GUSTS",
-        headline_de: "Amtliche WARNUNG vor STURMBÖEN",
-        headline_en: "Official WARNING of GALE-FORCE GUSTS",
-        severity: "moderate",
-        expires: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
-      },
-    ],
-  }
-}
-
-function buildMockSunrise() {
-  const now = new Date()
-  const sunrise = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 6, 45)
-  const sunset = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 20)
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 6, 43)
-
-  return {
-    results: {
-      sunrise: sunrise.toISOString(),
-      sunset: sunset.toISOString(),
-      tomorrow: tomorrow.toISOString(),
-    },
-  }
-}
-
 class Request {
   constructor(url) {
     this.url = url
   }
 
   async loadJSON() {
-    if (this.url.includes("/data/3.0/onecall")) {
-      if (this.runtime.options.useMockWeather) {
-        return buildMockWeather(this.runtime.options)
-      }
-    }
+    const { options } = this.runtime
+    const nowMs = this.runtime.clock.now()
 
-    if (this.url.includes("api.open-meteo.com")) {
-      if (this.runtime.options.useMockWeather) {
-        return buildMockOpenMeteo(this.runtime.options)
+    if (options.useMockWeather) {
+      if (this.url.includes("/data/3.0/onecall")) {
+        return buildMockOpenWeather(options, nowMs)
       }
-    }
-
-    if (this.url.includes("api.brightsky.dev/alerts")) {
-      if (this.runtime.options.useMockWeather) {
-        return buildMockDwdAlerts(this.runtime.options)
+      if (this.url.includes("api.open-meteo.com")) {
+        return buildMockOpenMeteo(options, nowMs)
       }
-    }
-
-    if (this.url.includes("sunrise-sunset.org")) {
-      if (this.runtime.options.useMockWeather) {
-        return buildMockSunrise(this.runtime.options)
+      if (this.url.includes("api.brightsky.dev/alerts")) {
+        return buildMockDwdAlerts(options, nowMs)
       }
     }
 
@@ -1127,7 +1023,16 @@ class Runtime {
       scriptPath: options.scriptPath,
       showAlerts: Boolean(options.showAlerts),
       keychain: options.keychain || {},
+      mockScenario: options.mockScenario || "sunny",
+      now: options.now || null,
+      font: options.font || "auto",
+      device: options.device || null,
     }
+    this.options.widgetSizes = resolveWidgetSizes({
+      ...options,
+      widgetSizes: this.options.widgetSizes,
+    })
+    this.clock = createClock(this.options.now)
     this.widget = null
     this.documentsDir = path.join(path.dirname(this.options.scriptPath), ".scriptable-documents")
   }
@@ -1250,6 +1155,7 @@ class Runtime {
         runsInWidget: true,
         widgetFamily: runtime.options.widgetFamily,
       },
+      Date: createSandboxDate(runtime.clock),
       setTimeout,
       clearTimeout,
       setInterval,
@@ -1325,7 +1231,11 @@ function getContentAlignment(node) {
 function renderNode(node, parentLayout = "vertical") {
   if (node.type === "text") {
     const font = node.font || Font.systemFont(14)
-    return `<div class="widget-text" style="font:${font.toCss()};color:${node.textColor.toRgba()};text-align:${node.textAlignment};">${escapeHtml(node.text)}</div>`
+    const fontValue =
+      font.name === "system-ui"
+        ? `${font.style} ${font.weight} ${font.size}px ${systemFontStack(currentFontMode)}`
+        : font.toCss()
+    return `<div class="widget-text" style="font:${fontValue};color:${node.textColor.toRgba()};text-align:${node.textAlignment};">${escapeHtml(node.text)}</div>`
   }
 
   if (node.type === "image") {
@@ -1355,7 +1265,7 @@ function renderNode(node, parentLayout = "vertical") {
   const flexStyle = isWidget
     ? ""
     : isFlexibleMainAxisChild(node, parentLayout)
-      ? "flex:1 1 0;min-width:0;"
+      ? "flex:1 1 auto;min-width:0;"
       : "flex:0 0 auto;"
   const sizeStyle = [
     node.size?.width > 0 ? `width:${node.size.width}px;` : "",
@@ -1392,6 +1302,7 @@ function renderNode(node, parentLayout = "vertical") {
 
 async function renderWidgetToHtml(widget, options) {
   const familySize = widgetSizeForFamily(options.family, options.widgetSizes)
+  currentFontMode = options.font === "inter" ? "inter" : "auto"
   const background = widget.backgroundImage
     ? `background-image:url('${imageDataUri(widget.backgroundImage)}');background-size:cover;background-position:center;`
     : widget.backgroundGradient
@@ -1409,6 +1320,8 @@ async function renderWidgetToHtml(widget, options) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(options.title)}</title>
   <style>
+    ${getInterFontFaceCss()}
+
     :root {
       color-scheme: dark;
       --page-bg: #10151d;
@@ -1469,11 +1382,15 @@ async function renderWidgetToHtml(widget, options) {
       min-width: 0;
     }
 
+    /* Like iOS: a single line that is cut with "…" when it does not fit. */
     .widget-text {
       display: block;
       white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
       line-height: 1.1;
       min-width: 0;
+      max-width: 100%;
     }
 
     .widget-image {

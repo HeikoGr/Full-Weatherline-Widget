@@ -124,8 +124,9 @@ const textFormat = {
   HiLotemp: { size: 12, color: "", font: "regular", opacity: 1 },
   databtm: { size: 10, color: palette.textPrimary.slice(1), font: "bold", opacity: 1 },
   databtmtxt: { size: 10, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
-  updatetxt: { size: 8, color: palette.textMuted.slice(1), font: "light", opacity: 1 },
-  updatewarning: { size: 8, color: palette.warning.slice(1), font: "bold", opacity: 1 },
+  // 9 pt regular in textSecondary: 8 pt light in textMuted was hard to read on a light sky.
+  updatetxt: { size: 9, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
+  updatewarning: { size: 9, color: palette.warning.slice(1), font: "bold", opacity: 1 },
   alertstxt: { size: 10, color: palette.accent.slice(1), font: "bold", opacity: 1 },
   nowcastRain: { size: 11, color: palette.rain.slice(1), font: "semibold", opacity: 1 },
   nowcastDry: { size: 11, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
@@ -316,8 +317,9 @@ const i18n = {
       max: "Max:",
       min: "Min:",
       update: "Update:",
-      sunset: "Sonnenuntergang",
-      sunrise: "Sonnenaufgang",
+      // Short forms: the long words do not fit into the 80 pt label column on the iPhone.
+      sunset: "Untergang",
+      sunrise: "Aufgang",
       feelsLike: "gefühlt",
       rain: "Regen",
       dewPoint: "Taupunkt",
