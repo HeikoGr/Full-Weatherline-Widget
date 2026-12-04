@@ -13,15 +13,17 @@ Full-Weatherline-Widget is a Scriptable weather widget for iPhone with large and
 ## Highlights
 
 - Large and medium widget support
-- Hourly temperature trend chart
+- Hourly temperature trend chart with precipitation bars
 - Daily high and low trend chart
+- Short-term rain forecast in the header ("Rain from 14:20", "Dry until 15:45")
 - Current conditions with localized weather text
 - Sunrise and sunset times
-- Rain probability, dew point, humidity, wind, UV index, pressure, and cloud coverage
+- Rain probability and amount, dew point, humidity, wind with gusts, UV index, pressure, and cloud coverage
 - Dynamic time-of-day gradient background
 - Optional photo background
-- Offline fallback using cached weather data
-- Optional weather alerts
+- Two data sources: Open-Meteo (default, no API key) or OpenWeather
+- Offline fallback using cached weather data, marked with ⚠️ and the time of the last download
+- Optional weather alerts (DWD warnings via Bright Sky with Open-Meteo, OpenWeather alerts otherwise)
 - Configurable 12-hour or 24-hour time format
 - Configurable colors and text styles
 - Optional custom tap URL
@@ -30,21 +32,18 @@ Full-Weatherline-Widget is a Scriptable weather widget for iPhone with large and
 ## Requirements
 
 - Scriptable for iOS
-- An OpenWeather API key
-
-Get a key here:
-
-- https://openweathermap.org/appid
+- Nothing else with the default data source Open-Meteo
+- Only for the OpenWeather data source: an OpenWeather API key with a "One Call by Call"
+  subscription (https://openweathermap.org/appid)
 
 ## Scriptable Setup
 
 1. Add Full-Weatherline-Widget.js to Scriptable.
 2. Open the script and edit the setup section near the top.
-3. Paste in your OpenWeather API key.
-4. Adjust the options you want.
-5. Run the script once inside Scriptable.
-6. If photo background mode is enabled, choose an image when prompted.
-7. Add the script to a large or medium home screen widget.
+3. Adjust the options you want.
+4. Run the script once inside Scriptable (this also asks for location access).
+5. If photo background mode is enabled, choose an image when prompted.
+6. Add the script to a large or medium home screen widget.
 
 Small widgets are not supported.
 
@@ -52,10 +51,31 @@ Small widgets are not supported.
 
 All configuration lives directly inside Full-Weatherline-Widget.js.
 
-### API And Locale
+### Data Source
+
+```javascript
+const weatherProvider = "openmeteo"
+```
+
+- `openmeteo`: free, no API key. Uses the DWD ICON model in Germany and has a rain forecast
+  in 15-minute steps for the next two hours. Weather warnings come from the German weather
+  service DWD via [Bright Sky](https://brightsky.dev) and therefore only exist in Germany.
+  Free for non-commercial use.
+- `openweather`: OpenWeather One Call 3.0 with worldwide alerts and a minute-by-minute rain
+  forecast for the next hour. Needs an API key.
+
+### OpenWeather API Key
 
 ```javascript
 const apiKey = "YOUR_API_KEY_HERE"
+```
+
+Enter the key once and run the script inside Scriptable. The key is then stored in the iOS
+Keychain, and you can set the line back to `""`. That way the key never ends up in Git.
+
+### Locale
+
+```javascript
 let locale = ""
 ```
 
@@ -85,9 +105,19 @@ const externalLink = "https://weather.com/"
 const lockLocation = false
 ```
 
+### Refresh Interval
+
+```javascript
+const refreshIntervalMinutes = 15
+```
+
+Asks iOS to refresh the widget after this many minutes. iOS treats this as a wish, not a
+guarantee.
+
 ### Widget Preview Size
 
-This only affects the preview shown when running the script inside Scriptable.
+This only affects the preview shown when running the script inside Scriptable. On the home
+screen the widget always uses the size you placed it in.
 
 ```javascript
 const widgetPreview = "large"
@@ -151,7 +181,7 @@ const _12Hours = false
 const diagram12Hours = false
 ```
 
-- _12Hours controls sunrise, sunset, and metric row times.
+- \_12Hours controls sunrise, sunset, and metric row times.
 - diagram12Hours controls the hourly chart labels.
 
 Example:
@@ -175,13 +205,9 @@ const showAlerts = true
 const showShadows = true
 ```
 
-### Units And Sunrise Window
+### Units
 
 ```javascript
-const sunriseSettings = {
-  showWithin: 0,
-}
-
 const weatherSettings = {
   units: "metric",
 }
@@ -189,20 +215,8 @@ const weatherSettings = {
 
 Unit options:
 
-- metric for °C, m/s, hPa
-- imperial for °F, mph, inHg
-
-Example:
-
-```javascript
-const sunriseSettings = {
-  showWithin: 45,
-}
-
-const weatherSettings = {
-  units: "imperial",
-}
-```
+- metric for °C, m/s, hPa, mm
+- imperial for °F, mph, inHg, in
 
 ### Palette
 
@@ -250,7 +264,7 @@ System font values include:
 ### Default Metric Setup
 
 ```javascript
-const apiKey = "YOUR_API_KEY_HERE"
+const weatherProvider = "openmeteo"
 let locale = ""
 const lockLocation = true
 const widgetPreview = "large"
@@ -292,10 +306,14 @@ const forceImageUpdate = false
 
 ## Behavior Notes
 
-- Weather data is cached briefly to avoid unnecessary requests.
-- If a live request fails, the widget falls back to the last cached response.
-- If no cache exists and the device is offline, the widget shows an offline error.
+- Every refresh downloads fresh data. The last successful download is kept as a cache.
+- If a live request fails, the widget falls back to that cache. The update time then shows
+  ⚠️ and the time (and date, if not today) of the last successful download.
+- If no cache exists either, the widget shows a short error message instead of crashing.
 - With lockLocation enabled, the first successful location is stored and reused.
+- Files in Scriptable's documents folder start with `weatherline-`. Older versions used
+  `weather-cal-`, which collided with the Weather Cal widget; those old files can be deleted.
+- Medium widgets show the header and the hourly chart, large widgets everything.
 
 ## Local Emulator
 
@@ -351,7 +369,9 @@ Useful options include:
 - widgetSizes.large
 - widgetSizes.medium
 - widgetSizes.small
-- useMockWeather
+- useMockWeather (mock answers for OpenWeather, Open-Meteo and Bright Sky)
+- showAlerts (adds a mock alert)
+- keychain (optional key/value pairs for the Keychain stub)
 
 ### How Watching Works
 
