@@ -941,8 +941,10 @@ function buildMockOpenMeteo(options) {
     hourly: {
       time: owm.hourly.map((hour) => hour.dt),
       temperature_2m: owm.hourly.map((hour) => hour.temp),
-      precipitation_probability: owm.hourly.map((hour) => Math.round(hour.pop * 100)),
-      // Open-Meteo stores the sum of the preceding hour, so shift by one.
+      // Open-Meteo stores sum and probability of the preceding hour, so shift both by one.
+      precipitation_probability: owm.hourly.map((hour, index) =>
+        index === 0 ? 0 : Math.round(owm.hourly[index - 1].pop * 100)
+      ),
       precipitation: owm.hourly.map((hour, index) =>
         index === 0 ? 0 : (owm.hourly[index - 1].rain || {})["1h"] || 0
       ),

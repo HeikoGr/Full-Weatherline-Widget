@@ -957,6 +957,12 @@ function getWeatherDataError(data, requestError) {
     return t("errors.weatherApiError") + ": " + apiMessage
   }
 
+  // Our own errors are thrown as plain, already translated texts (e.g. "missing API key").
+  // Show them as they are. Before, they ended up as "no cache and offline" further down.
+  if (typeof requestError === "string") {
+    return requestError
+  }
+
   if (requestError && requestError.message) {
     return t("errors.weatherApiError") + ": " + requestError.message
   }
@@ -1132,14 +1138,17 @@ function convertOpenMeteo(raw) {
     weather: condition(d.weather_code[i]),
   }))
 
-  // Open-Meteo's precipitation is the sum of the *preceding* hour (or 15 minutes).
-  // For "rain in the hour starting at dt" we therefore take the next value.
+  // Open-Meteo's precipitation is the sum of the *preceding* hour (or 15 minutes),
+  // and the probability refers to that preceding hour as well.
+  // For "rain in the hour starting at dt" we therefore take the next value of both.
+  // (The last entry has no next value and keeps its own.)
   const h = raw.hourly
+  const nextOrOwn = (values, i) => values[i + 1] ?? values[i] ?? 0
   const hourly = h.time.map((dt, i) => ({
     dt,
     temp: h.temperature_2m[i],
-    pop: (h.precipitation_probability[i] ?? 0) / 100,
-    precip: h.precipitation[i + 1] ?? h.precipitation[i] ?? 0,
+    pop: nextOrOwn(h.precipitation_probability, i) / 100,
+    precip: nextOrOwn(h.precipitation, i),
     weather: condition(h.weather_code[i]),
   }))
 
@@ -2455,7 +2464,9 @@ function symbolForCondition(cond) {
       if (cond == 800) {
         return night ? "moon.stars.fill" : "sun.max.fill"
       }
-      if (cond == 802 || cond == 803) {
+      // 801 = few clouds, 802 = scattered, 803 = broken: sun or moon is still visible.
+      // (801 used to fall through to the plain cloud, so "mainly clear" looked overcast.)
+      if (cond >= 801 && cond <= 803) {
         return night ? "cloud.moon.fill" : "cloud.sun.fill"
       }
       return "cloud.fill"
