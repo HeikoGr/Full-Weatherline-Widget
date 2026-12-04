@@ -277,10 +277,11 @@ const itemsLarge = [
     column(80), left,  cloudstxt,
     column(80), right, clouds,
 
+  // The warning gets the wider column; "Update: 14:36" needs much less room.
   row,
-    column(160), left,  alerts,
+    column(220), left,  alerts,
     column(10),
-    column(160), right, updatedtime,
+    column(110), right, updatedtime,
 
   row,
     column,
@@ -334,16 +335,15 @@ const i18n = {
       rainFrom: "Regen ab",
       rainUntil: "Regen bis",
       rainOngoing: "Regen hält an",
+      snowFrom: "Schnee ab",
+      snowUntil: "Schnee bis",
+      snowOngoing: "Schnee hält an",
       dryUntil: "Trocken bis",
     },
     diagram: {
       now: "Jetzt",
       today: "Heute",
       weekdays: ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"],
-    },
-    alerts: {
-      additionalOne: "weitere Warnung",
-      additionalMany: "weitere Warnungen",
     },
     errors: {
       title: "Wetter-Widget",
@@ -419,16 +419,15 @@ const i18n = {
       rainFrom: "Rain from",
       rainUntil: "Rain until",
       rainOngoing: "Rain continues",
+      snowFrom: "Snow from",
+      snowUntil: "Snow until",
+      snowOngoing: "Snow continues",
       dryUntil: "Dry until",
     },
     diagram: {
       now: "Now",
       today: "Today",
       weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
-    },
-    alerts: {
-      additionalOne: "more alert",
-      additionalMany: "more alerts",
     },
     errors: {
       title: "Weather widget",
@@ -1288,12 +1287,17 @@ async function fetchDwdAlerts() {
   }
 }
 
-// DWD event names come in capitals ("STURMBÖEN"); make them readable ("Sturmböen").
+// DWD writes the important words in capitals and the small ones in lower case
+// ("SCHWERES GEWITTER mit ORKANBÖEN"). We only soften the capital words, so the
+// result reads "Schweres Gewitter mit Orkanböen" (before: "... Mit Orkanböen").
 function toTitleCase(text) {
   return text
-    .toLowerCase()
     .split(" ")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .map((word) =>
+      word.length > 1 && word === word.toUpperCase()
+        ? word.charAt(0) + word.slice(1).toLowerCase()
+        : word
+    )
     .join(" ")
 }
 
@@ -1619,16 +1623,11 @@ async function alerts(column) {
     alertStack.setPadding(0, 0, 0, padding)
 
     if (weatherData.alerts && weatherData.alerts.length > 0) {
-      let alertText = "⚠️" + weatherData.alerts[0].event
-
+      // Short form, so the warning itself has room: "⚠️ Sturmböen +1"
+      // (before: "⚠️Sturmböen & 1 weitere Warnung").
+      let alertText = "⚠️ " + weatherData.alerts[0].event
       if (weatherData.alerts.length > 1) {
-        const additionalAlertCount = weatherData.alerts.length - 1
-        alertText =
-          alertText +
-          " & " +
-          additionalAlertCount +
-          " " +
-          formatAdditionalAlertText(additionalAlertCount)
+        alertText += " +" + (weatherData.alerts.length - 1)
       }
 
       provideText(alertText, alertStack, textFormat.alertstxt)
@@ -1840,10 +1839,6 @@ function getLocalizedConditionDescription(condition, fallbackDescription = "") {
   return translation === translationPath ? fallbackDescription : translation
 }
 
-function formatAdditionalAlertText(count) {
-  return count === 1 ? t("alerts.additionalOne") : t("alerts.additionalMany")
-}
-
 function formatWidgetTime(date) {
   if (_12Hours) {
     let df = new DateFormatter()
@@ -1909,6 +1904,17 @@ function formatPrecipitation(mm) {
   return (languageCode === "de" ? value.replace(".", ",") : value) + " mm"
 }
 
+// "snow" or "rain" for the precipitation at a given time. The nowcast data only has an
+// amount, so we look at the weather condition of the hour it falls into
+// (OpenWeather ids 6xx = snow; 511 freezing rain stays "rain").
+function precipKindAt(epoch) {
+  const hour =
+    weatherData.hourly.find((entry) => epoch >= entry.dt && epoch < entry.dt + 3600) ||
+    weatherData.current
+  const id = hour && hour.weather && hour.weather[0] ? hour.weather[0].id : 0
+  return Math.floor(id / 100) === 6 ? "snow" : "rain"
+}
+
 // Turns the nowcast points into one short sentence.
 // Returns { text, raining }. Points that already lie in the past are ignored, so an
 // old cache does not show an outdated rain warning.
@@ -1934,8 +1940,8 @@ function buildNowcast() {
     const firstDry = points.find((point) => !isWet(point))
     result.raining = true
     result.text = firstDry
-      ? t("nowcast.rainUntil") + " " + timeOf(firstDry.dt)
-      : t("nowcast.rainOngoing")
+      ? t("nowcast." + precipKindAt(points[0].dt) + "Until") + " " + timeOf(firstDry.dt)
+      : t("nowcast." + precipKindAt(points[0].dt) + "Ongoing")
     return result
   }
 
@@ -1943,7 +1949,7 @@ function buildNowcast() {
   const firstWet = points.find(isWet)
   if (firstWet) {
     result.raining = true
-    result.text = t("nowcast.rainFrom") + " " + timeOf(firstWet.dt)
+    result.text = t("nowcast." + precipKindAt(firstWet.dt) + "From") + " " + timeOf(firstWet.dt)
     return result
   }
 
