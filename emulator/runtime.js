@@ -1363,7 +1363,7 @@ async function renderWidgetToHtml(widget, options) {
     .widget-frame {
       width: ${familySize.width}px;
       min-height: ${familySize.height}px;
-      border-radius: 32px;
+      border-radius: 30px; /* measured on an iPhone home screen screenshot */
       padding: 0;
       border: 1px solid var(--frame);
       box-shadow: var(--card-shadow);

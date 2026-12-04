@@ -119,17 +119,17 @@ const palette = {
 const textFormat = {
   defaultText: { size: 14, color: palette.textPrimary.slice(1), font: "regular" },
 
-  location: { size: 14, color: "", font: "semibold", opacity: 1 },
+  location: { size: 15, color: "", font: "semibold", opacity: 1 },
   desconly: { size: 12, color: "", font: "regular", opacity: 1 },
-  HiLotemp: { size: 12, color: "", font: "regular", opacity: 1 },
-  databtm: { size: 10, color: palette.textPrimary.slice(1), font: "bold", opacity: 1 },
-  databtmtxt: { size: 10, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
+  HiLotemp: { size: 13, color: "", font: "medium", opacity: 1 },
+  databtm: { size: 11, color: palette.textPrimary.slice(1), font: "bold", opacity: 1 },
+  databtmtxt: { size: 11, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
   // 9 pt regular in textSecondary: 8 pt light in textMuted was hard to read on a light sky.
   updatetxt: { size: 9, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
   updatewarning: { size: 9, color: palette.warning.slice(1), font: "bold", opacity: 1 },
   alertstxt: { size: 10, color: palette.accent.slice(1), font: "bold", opacity: 1 },
-  nowcastRain: { size: 11, color: palette.rain.slice(1), font: "semibold", opacity: 1 },
-  nowcastDry: { size: 11, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
+  nowcastRain: { size: 12, color: palette.rain.slice(1), font: "semibold", opacity: 1 },
+  nowcastDry: { size: 12, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
 }
 
 // Rain intensity (mm per hour) from which the short-term forecast counts as "raining".
@@ -151,19 +151,22 @@ const shadow3 = new Color("#111111", 0.1 * shadowOpacity)
 const diagramSettings = {
   canvas: {
     width: 665,
-    height: 260,
+    height: 246,
   },
+  // Y positions inside the chart canvas. Compared with the original layout everything
+  // moved up by 14 units (less empty space above the charts), which pays for the
+  // larger header and table fonts.
   shared: {
     fromLeft: 50,
-    topRuleY: 15,
-    bottomRuleY: 255,
-    graphLineY: 176,
-    graphShadowLowY: 177,
-    graphHighlightY: 175,
-    verticalBottomY: 215,
+    topRuleY: 6,
+    bottomRuleY: 241,
+    graphLineY: 162,
+    graphShadowLowY: 163,
+    graphHighlightY: 161,
+    verticalBottomY: 201,
     verticalHeightOffset: 40,
-    iconY: 155,
-    labelY: 220,
+    iconY: 141,
+    labelY: 206,
     heightDiff: 80,
   },
   hourly: {
@@ -182,14 +185,14 @@ const diagramSettings = {
     currentTemp: {
       fontSize: 40,
       xOffset: 12,
-      y: 112,
+      y: 98,
       width: 100,
       height: 42,
     },
     forecastTemp: {
       fontSize: 20,
       xOffset: 32,
-      y: 130,
+      y: 116,
       width: 50,
       height: 21,
     },
@@ -204,8 +207,8 @@ const diagramSettings = {
     tempFontSize: 20,
     tempWidth: 50,
     tempHeight: 21,
-    maxTempY: 130,
-    minTempY: 195,
+    maxTempY: 116,
+    minTempY: 181,
   },
 }
 
@@ -226,20 +229,20 @@ let drawContext = createDiagramContext()
 // Layout for the large widget.
 // prettier-ignore
 const itemsLarge = [
-  row(17),
+  row(19),
     column,      left,   currentLoc,
     column,      center,     space,
-    column,      right,  maxtemp,
+    column,      right,  maxmintemp,
 
-  row(13),
+  row(15),
     column,        left,   desconly,
-    column,        center, nowcast,
-    column,        right,  mintemp,
+    column,        center,     space,
+    column,        right,  nowcast,
 
-  row(130),
+  row(122),
     column,   center,   drawdiagram,
 
-  row(130),
+  row(122),
     column,   center,   drawdiagramdaily,
 
   row,
@@ -278,10 +281,13 @@ const itemsLarge = [
     column(80), right, clouds,
 
   // The warning gets the wider column; "Update: 14:36" needs much less room.
+  // The outer 8 pt columns keep both texts out of the rounded bottom corners.
   row,
-    column(210), left,  alerts,
-    column(10),
-    column(110), right, updatedtime,
+    column(8),
+    column(200), left,  alerts,
+    column(6),
+    column(108), right, updatedtime,
+    column(8),
 
   row,
     column,
@@ -293,17 +299,17 @@ const itemsLarge = [
 // Index 23 was the hourly chart itself, so the medium widget ended up empty.)
 // prettier-ignore
 const itemsMedium = [
-  row(17),
+  row(19),
     column,      left,   currentLoc,
     column,      center,     space,
-    column,      right,  maxtemp,
+    column,      right,  maxmintemp,
 
-  row(13),
+  row(15),
     column,        left,   desconly,
-    column,        center, nowcast,
-    column,        right,  mintemp,
+    column,        center,     space,
+    column,        right,  nowcast,
 
-  row(130),
+  row(122),
     column,   center,   drawdiagram,
 ]
 
@@ -564,7 +570,9 @@ async function buildWidget() {
   externalLink && (widget.url = externalLink)
   widget.refreshAfterDate = getNextRefreshDate()
 
-  widget.setPadding(3, 10, -3, 10)
+  // Top/bottom padding keeps the first and last line away from the rounded corners
+  // (the bottom used to be -3, which pushed "Update: ..." into the corner).
+  widget.setPadding(5, 10, 6, 10)
   widget.spacing = -1.2
 
   // Each layout entry is a function. Calling it adds the next row, column or item.
@@ -1469,6 +1477,21 @@ async function maxtemp(column) {
   return renderTextItem(column, {
     ensure: ensureWeatherData,
     text: () => t("labels.max") + " " + Math.round(weatherData.daily[0].temp.max).toString() + "°",
+    format: textFormat.HiLotemp,
+    applyWeatherUrl: true,
+  })
+}
+
+// Today's high and low in one line: "↑ 8°  ↓ 7°"
+async function maxmintemp(column) {
+  return renderTextItem(column, {
+    ensure: ensureWeatherData,
+    text: () =>
+      "↑ " +
+      Math.round(weatherData.daily[0].temp.max) +
+      "°   ↓ " +
+      Math.round(weatherData.daily[0].temp.min) +
+      "°",
     format: textFormat.HiLotemp,
     applyWeatherUrl: true,
   })
