@@ -60,6 +60,11 @@ const forceImageUpdate = false
 // iOS treats it as a wish, not a guarantee, but without it updates can be rarer.
 const refreshIntervalMinutes = 15
 
+// Give up on a weather request after this many seconds and use the cached data instead.
+// iOS only grants a widget a short time to run. Scriptable's own limit is 60 seconds,
+// so a hanging server could get the widget stopped before the cache fallback kicks in.
+const requestTimeoutSeconds = 10
+
 // Padding (in points) added around each widget item.
 const padding = 0
 
@@ -994,6 +999,13 @@ function saveWeatherResponseSnapshot(data, source) {
   }
 }
 
+// Download a URL as JSON, with our own time limit (see requestTimeoutSeconds).
+async function loadJson(url) {
+  const request = new Request(url)
+  request.timeoutInterval = requestTimeoutSeconds
+  return await request.loadJSON()
+}
+
 // Returns the OpenWeather API key.
 // A key in the setup section is copied to the iOS Keychain; afterwards the
 // setup line can stay empty and the key is read from the Keychain.
@@ -1034,7 +1046,7 @@ async function fetchOpenWeather() {
     "&appid=" +
     key
 
-  const raw = normalizeWeatherData(await new Request(weatherReq).loadJSON())
+  const raw = normalizeWeatherData(await loadJson(weatherReq))
   saveWeatherResponseSnapshot(raw, "openweather")
   return convertOpenWeather(raw)
 }
@@ -1110,12 +1122,17 @@ async function fetchOpenMeteo() {
     .map((key) => key + "=" + encodeURIComponent(params[key]))
     .join("&")
 
-  const raw = await new Request("https://api.open-meteo.com/v1/forecast?" + query).loadJSON()
+  // Start the warnings request first and let it run while the forecast downloads.
+  // Both requests then wait side by side instead of one after the other.
+  // fetchDwdAlerts() catches its own errors, so this promise never fails.
+  const alertsPromise = showAlerts ? fetchDwdAlerts() : Promise.resolve([])
+
+  const raw = await loadJson("https://api.open-meteo.com/v1/forecast?" + query)
   saveWeatherResponseSnapshot(raw, "openmeteo")
 
   const data = convertOpenMeteo(raw)
   if (hasValidWeatherData(data) && showAlerts) {
-    data.alerts = await fetchDwdAlerts()
+    data.alerts = await alertsPromise
   }
   return data
 }
@@ -1242,7 +1259,7 @@ async function fetchDwdAlerts() {
       locationData.latitude +
       "&lon=" +
       locationData.longitude
-    const response = await new Request(url).loadJSON()
+    const response = await loadJson(url)
     const nowMs = Date.now()
 
     return (response.alerts || [])
