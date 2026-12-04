@@ -4,7 +4,7 @@
   <img width="500" alt="Full Weatherline Widget" src="./5964BDCB-2029-4FA1-AE2B-A0CE429662A5.jpeg">
 </p>
 
-Full-Weatherline-Widget is a Scriptable weather widget for iPhone with large and medium layouts. It combines Weatherline-style forecast charts with a dense, readable information panel for current conditions and key daily metrics.
+Full-Weatherline-Widget is a Scriptable weather widget for iPhone and iPad in all widget sizes, including the lock screen. It combines Weatherline-style forecast charts with a dense, readable information panel for current conditions and key daily metrics.
 
 <p align="center">
   <img width="500" alt="Full Weatherline Widget alternate preview" src="./F0D4D313-0456-422F-8D48-D11E46687AB1.png">
@@ -12,7 +12,8 @@ Full-Weatherline-Widget is a Scriptable weather widget for iPhone with large and
 
 ## Highlights
 
-- Large and medium widget support
+- All widget sizes: small, medium, large, extra large (iPad) and the three lock screen sizes
+- Tapping the widget opens a weather page for your location (meteoblue by default)
 - Hourly temperature trend chart with precipitation bars
 - Daily high and low trend chart
 - Short-term rain forecast in the header ("Rain from 14:20", "Dry until 15:45")
@@ -43,9 +44,8 @@ Full-Weatherline-Widget is a Scriptable weather widget for iPhone with large and
 3. Adjust the options you want.
 4. Run the script once inside Scriptable (this also asks for location access).
 5. If photo background mode is enabled, choose an image when prompted.
-6. Add the script to a large or medium home screen widget.
-
-Small widgets are not supported.
+6. Add a Scriptable widget in any size to the home screen or lock screen and choose this
+   script in the widget settings.
 
 ## Configuration
 
@@ -91,21 +91,28 @@ let locale = "de"
 ### Tap Action And Location Behavior
 
 ```javascript
-const externalLink = ""
+const tapTarget = "meteoblue"
 const lockLocation = false
 ```
 
-- externalLink opens a custom URL when the widget is tapped.
+- tapTarget decides what opens when you tap the widget. The weather pages open for the
+  location the widget shows:
+  - `meteoblue` (default): meteoblue 7-day forecast
+  - `windy`: windy.com map with rain radar and wind
+  - `weathercom`: weather.com
+  - `apple`: Apple's Weather app (`weather://`, not officially documented by Apple)
+  - `none`: tapping just opens Scriptable
+  - any other text with a scheme such as `https://...` is opened as it is
 - lockLocation `false` (default) asks GPS on every update and falls back to the last known
   location if GPS fails. For this the widget needs location access: iOS Settings → Scriptable →
   Location → "While Using the App or Widgets".
 - lockLocation `true` keeps the first successful GPS result. To pick a new place, delete
   `weatherline-location` in Scriptable's documents folder.
 
-Example for a fixed home location:
+Example for a fixed home location with the rain radar on tap:
 
 ```javascript
-const externalLink = "https://weather.com/"
+const tapTarget = "windy"
 const lockLocation = true
 ```
 
@@ -129,8 +136,9 @@ const widgetPreview = "large"
 
 Supported values:
 
-- large
-- medium
+- small, medium, large
+- extraLarge (iPad only)
+- accessoryCircular, accessoryRectangular, accessoryInline (lock screen)
 
 ### Background Mode
 
@@ -285,7 +293,7 @@ const weatherSettings = {
 
 ```javascript
 let locale = "en"
-const externalLink = "https://weather.com/"
+const tapTarget = "weathercom"
 const lockLocation = false
 const widgetPreview = "medium"
 
@@ -318,7 +326,16 @@ const forceImageUpdate = false
   otherwise only when GPS fails.
 - Files in Scriptable's documents folder start with `weatherline-`. Older versions used
   `weather-cal-`, which collided with the Weather Cal widget; those old files can be deleted.
-- Medium widgets show the header and the hourly chart, large widgets everything.
+- What each size shows:
+  - small: place, temperature, condition, high/low and the rain forecast
+  - medium: header and the hourly chart
+  - large: everything
+  - extraLarge (iPad): everything, with both charts side by side
+  - accessoryCircular: symbol and temperature
+  - accessoryRectangular: temperature and place, condition with high/low, rain forecast
+  - accessoryInline: symbol, temperature and rain forecast in one line above the clock
+- iOS draws lock screen widgets in its own monochrome style, so colors and the background
+  are not used there.
 
 ## Local Emulator
 
@@ -367,15 +384,18 @@ Desktop preview behavior is controlled through emulator.config.json.
 
 Useful options include:
 
-- widgetFamily
+- widgetFamily: `small`, `medium`, `large`, `extraLarge`, `accessoryCircular`,
+  `accessoryRectangular` or `accessoryInline`
 - location.latitude
 - location.longitude
 - location.locality
 - widgetSizes.large
 - widgetSizes.medium
 - widgetSizes.small
-- device: iPhone screen size in points, sets the widget sizes (e.g. `"402x874"` for iPhone 16 Pro / 17 Pro,
-  `"393x852"`, `"430x932"`; see `DEVICE_WIDGET_SIZES` in `emulator/runtime.js`). `widgetSizes` overrides single values.
+- device: screen size in points, sets the widget sizes (e.g. `"402x874"` for iPhone 16 Pro / 17 Pro,
+  `"393x852"`, `"430x932"`, or an iPad such as `"1024x1366"`, `"820x1180"`, `"744x1133"`;
+  see `DEVICE_WIDGET_SIZES` in `emulator/runtime.js`). `extraLarge` needs an iPad device.
+  `widgetSizes` overrides single values.
 - font: `"auto"` uses SF Pro on Apple devices and Inter elsewhere, `"inter"` always uses Inter
 - useMockWeather (mock answers for OpenWeather, Open-Meteo and Bright Sky)
 - mockScenario: `"sunny"`, `"rain"`, `"snow"` or `"storm"` (see `emulator/mock-weather.js`)
@@ -399,6 +419,8 @@ The watch mode rebuilds when these files change:
   screenshot, label widths differ by about one point. On a Mac the HTML preview uses the
   real system font.
 - Weather icons are approximated with Lucide icons instead of SF Symbols.
+- Lock screen widgets are shown grey with a dashed outline of their size, roughly like the
+  monochrome lock screen style.
 
 ### Limitations
 

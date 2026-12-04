@@ -80,19 +80,19 @@ Not listed as separate rows:
 
 ### System, Script, and Global Runtime
 
-| API          | Type          | Short Description                        | Status | Note                                              |
-| ------------ | ------------- | ---------------------------------------- | ------ | ------------------------------------------------- |
-| Script       | Global Object | Widget registration and script lifecycle | ○      | Only `setWidget` and `complete`                   |
-| Device       | Global Object | Device information                       | ○      | Only `locale()` is implemented                    |
-| config       | Global Object | Execution context                        | ○      | `widgetFamily` and `runsInWidget` (always `true`) |
-| args         | Global Object | Widget, share sheet, or URL arguments    | ✗      | Not implemented                                   |
-| console      | Global Object | Logging                                  | ✓      | Node console is passed through                    |
-| importModule | Function      | Module import relative to the script     | ✓      | Local resolver exists                             |
-| log          | Function      | Scriptable logging helper                | ✗      | Not implemented as a Scriptable helper            |
-| logWarning   | Function      | Scriptable warning logging helper        | ✗      | Not implemented                                   |
-| logError     | Function      | Scriptable error logging helper          | ✗      | Not implemented                                   |
-| atob         | Function      | Base64 to ASCII conversion               | ✗      | Not implemented                                   |
-| btoa         | Function      | ASCII to Base64 conversion               | ✗      | Not implemented                                   |
+| API          | Type          | Short Description                        | Status | Note                                                                                     |
+| ------------ | ------------- | ---------------------------------------- | ------ | ---------------------------------------------------------------------------------------- |
+| Script       | Global Object | Widget registration and script lifecycle | ○      | Only `setWidget` and `complete`                                                          |
+| Device       | Global Object | Device information                       | ○      | Only `locale()` is implemented                                                           |
+| config       | Global Object | Execution context                        | ○      | `widgetFamily` (all 7 families), `runsInWidget` (always `true`), `runsInAccessoryWidget` |
+| args         | Global Object | Widget, share sheet, or URL arguments    | ✗      | Not implemented                                                                          |
+| console      | Global Object | Logging                                  | ✓      | Node console is passed through                                                           |
+| importModule | Function      | Module import relative to the script     | ✓      | Local resolver exists                                                                    |
+| log          | Function      | Scriptable logging helper                | ✗      | Not implemented as a Scriptable helper                                                   |
+| logWarning   | Function      | Scriptable warning logging helper        | ✗      | Not implemented                                                                          |
+| logError     | Function      | Scriptable error logging helper          | ✗      | Not implemented                                                                          |
+| atob         | Function      | Base64 to ASCII conversion               | ✗      | Not implemented                                                                          |
+| btoa         | Function      | ASCII to Base64 conversion               | ✗      | Not implemented                                                                          |
 
 ### Calendar, Reminders, and Contacts
 
@@ -139,7 +139,7 @@ Not listed as separate rows:
 
 | API          | Relevant Members                                                                                                                                                      | Status | Short Note                                            |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----------------------------------------------------- |
-| ListWidget   | `backgroundColor`, `backgroundGradient`, `backgroundImage`, `presentLarge`, `presentMedium`, `presentSmall`                                                           | ○      | Layout and serialization exist, presentation is no-op |
+| ListWidget   | `backgroundColor`, `backgroundGradient`, `backgroundImage`, `addAccessoryWidgetBackground`, `present*` for all sizes                                                  | ○      | Layout and serialization exist, presentation is no-op |
 | WidgetStack  | `addStack`, `addText`, `addImage`, `addSpacer`, `layoutHorizontally`, `layoutVertically`, `setPadding`, `centerAlignContent`, `spacing`, `size`, `url`, `borderWidth` | ○      | Tailored to this widget layout model                  |
 | WidgetText   | `font`, `textColor`, `rightAlignText`, `centerAlignText`, `leftAlignText`                                                                                             | ○      | Basic text formatting exists                          |
 | WidgetImage  | `imageSize`, `tintColor`                                                                                                                                              | ○      | Enough for symbols and chart images                   |
@@ -167,7 +167,7 @@ Not listed as separate rows:
 | Location      | `current`, `reverseGeocode`                                                                                                         | ○      | Config-driven location support                                                   |
 | Photos        | `fromLibrary`                                                                                                                       | ○      | Placeholder instead of a real picker                                             |
 | Script        | `setWidget`, `complete`                                                                                                             | ○      | Enough for the render pipeline                                                   |
-| config        | `widgetFamily`, `runsInWidget`                                                                                                      | ○      | `runsInApp` and `widgetParameter` are missing                                    |
+| config        | `widgetFamily`, `runsInWidget`, `runsInAccessoryWidget`                                                                             | ○      | `runsInApp` and `widgetParameter` are missing                                    |
 | importModule  | relative import                                                                                                                     | ✓      | Functional for local modules                                                     |
 
 ## Known Technical Deviations
@@ -180,7 +180,7 @@ Not listed as separate rows:
 | DrawContext         | No full Scriptable compositing or image-processing support                                      |
 | Location and Photos | Config-based or placeholder behavior instead of native OS dialogs                               |
 | config              | Only a very small subset of the real script context                                             |
-| Presentation        | `presentLarge`, `presentMedium`, and `presentSmall` are no-op                                   |
+| Presentation        | All `present*` methods (small to extraLarge, lock screen) are no-op                             |
 
 ## Emulator-Specific Extra Features
 

@@ -36,9 +36,14 @@ const apiKey = ""
 // Examples: "en", "de"
 let locale = ""
 
-// URL to open when the widget is tapped.
-// Leave blank to open the default weather.com page for your location.
-const externalLink = ""
+// What opens when you tap the widget. The forecast pages open for your current location.
+// "meteoblue"  meteoblue 7-day forecast (default; good for Germany, several weather models)
+// "windy"      windy.com map with rain radar and wind
+// "weathercom" weather.com
+// "apple"      Apple's Weather app (via the weather:// link, which Apple does not document)
+// "none"       tapping just opens Scriptable
+// Any other text starting with https:// (or another scheme://) is opened as it is.
+const tapTarget = "meteoblue"
 
 // false = location is refreshed on every widget update (default). If GPS fails,
 //         the last known location is used.
@@ -47,7 +52,9 @@ const externalLink = ""
 const lockLocation = false
 
 // Preview size when running the script directly in the Scriptable app.
-// Has no effect on the actual home screen widget. Values: "large" | "medium"
+// Has no effect on the actual widget, which always uses the size it was placed in.
+// Values: "small" | "medium" | "large" | "extraLarge" (iPad)
+//         "accessoryCircular" | "accessoryRectangular" | "accessoryInline" (lock screen)
 const widgetPreview = "large"
 
 // true  = use a photo from your library as the widget background.
@@ -130,6 +137,14 @@ const textFormat = {
   updatetxt: { size: 9, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
   updatewarning: { size: 9, color: palette.warning.slice(1), font: "bold", opacity: 1 },
   alertstxt: { size: 10, color: palette.accent.slice(1), font: "bold", opacity: 1 },
+  // Small widget.
+  smallLocation: { size: 13, color: "", font: "semibold", opacity: 1 },
+  smallTemp: { size: 38, color: "", font: "light", opacity: 1 },
+  smallInfo: { size: 12, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
+  // Lock screen widgets. iOS tints them itself, so only size and weight matter here.
+  lockTitle: { size: 13, color: "FFFFFF", font: "semibold", opacity: 1 },
+  lockText: { size: 12, color: "FFFFFF", font: "regular", opacity: 1 },
+  lockTemp: { size: 16, color: "FFFFFF", font: "semibold", opacity: 1 },
   nowcastRain: { size: 12, color: palette.rain.slice(1), font: "semibold", opacity: 1 },
   nowcastDry: { size: 12, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
 }
@@ -227,6 +242,7 @@ let drawContext = null
 // "row(17)" / "column(80)" give the row a fixed height or the column a fixed width.
 // "left", "center" or "right" set the alignment for all following items in the column.
 // "space" adds a flexible spacer, "space(10)" a fixed one.
+// "gap" adds flexible horizontal space between two columns of a row.
 // Make sure to always put a comma after each item.
 
 // Layout for the large widget.
@@ -287,7 +303,7 @@ const itemsLarge = [
   // The outer 8 pt columns keep both texts out of the rounded bottom corners.
   row,
     column(8),
-    column(200), left,  alerts,
+    column(170), left,  alerts,
     column(6),
     column(108), right, updatedtime,
     column(8),
@@ -318,10 +334,80 @@ const itemsMedium = [
     column,   center,   drawdiagram,
 ]
 
+// Layout for the extra large widget (iPad only): both charts side by side, and the
+// values in three groups per row. The iPad widget is wide but only about 300 pt high.
+// prettier-ignore
+const itemsExtraLarge = [
+  row(19),
+    column,      left,   currentLoc,
+    column,      center,     space,
+    column,      right,  maxmintemp,
+
+  row(15),
+    column,        left,   desconly,
+    column,        center,     space,
+    column,        right,  nowcast,
+
+  // The chart image is 665 x 246 px. In half of the iPad width (about 358 pt) it is
+  // about 132 pt high, so the row needs that much room or the table runs into it.
+  row(132),
+    column,   center,   drawdiagram,
+    column(12),
+    column,   center,   drawdiagramdaily,
+
+  // Flexible space: the charts stay at the top, the table moves to the bottom.
+  row,
+    column,
+    space,
+
+  row,
+    column(80),  left,  feelsliketxt,
+    column(80),  right, feelslike,
+    gap,
+    column(80),  left,  raintxt,
+    column(80),  right, rain,
+    gap,
+    column(80),  left,  dewpointtxt,
+    column(95),  right, dewpoint,
+
+  row,
+    column(80),  left,  humiditytxt,
+    column(80),  right, humidity,
+    gap,
+    column(80),  left,  pressuretxt,
+    column(80),  right, pressure,
+    gap,
+    column(80),  left,  windtxt,
+    column(95),  right, wind,
+
+  row,
+    column(80),  left,  UVIndextxt,
+    column(80),  right, UVIndex,
+    gap,
+    column(80),  left,  cloudstxt,
+    column(80),  right, clouds,
+    gap,
+    column(80),  left,  sunriseonlytxt,
+    column(95),  right, sunriseonly,
+
+  row,
+    column(80),  left,  sunsetonlytxt,
+    column(80),  right, sunsetonly,
+    gap,
+    column(170), left,  alerts,
+    gap,
+    column(175), right, updatedtime,
+]
+
+// Small and lock screen widgets are built directly in code (see buildSmallWidget and
+// buildLockScreenWidget), because they show only a few values.
 const layouts = {
   large: itemsLarge,
   medium: itemsMedium,
+  extraLarge: itemsExtraLarge,
 }
+
+const lockScreenFamilies = ["accessoryCircular", "accessoryRectangular", "accessoryInline"]
 
 const i18n = {
   de: {
@@ -557,8 +643,10 @@ Script.setWidget(finalWidget)
 
 // Only show the preview when running inside the app, not on the home screen.
 if (!config.runsInWidget) {
-  if (widgetPreview === "medium") {
-    await finalWidget.presentMedium()
+  // "accessoryCircular" -> presentAccessoryCircular(), "large" -> presentLarge(), ...
+  const presentMethod = "present" + widgetFamily.charAt(0).toUpperCase() + widgetFamily.slice(1)
+  if (typeof finalWidget[presentMethod] === "function") {
+    await finalWidget[presentMethod]()
   } else {
     await finalWidget.presentLarge()
   }
@@ -566,18 +654,42 @@ if (!config.runsInWidget) {
 Script.complete()
 
 async function buildWidget() {
+  widget = new ListWidget()
+  widget.refreshAfterDate = getNextRefreshDate()
+
+  // One tap target for the whole widget. Small and lock screen widgets only support
+  // this one anyway; before, only the header texts of the large widget had a link.
+  await ensureLocationData()
+  const tapUrl = getTapUrl()
+  if (tapUrl) {
+    widget.url = tapUrl
+  }
+
+  if (widgetFamily === "small") {
+    await buildSmallWidget(widget)
+    await applyBackground(widget)
+    return widget
+  }
+
+  if (lockScreenFamilies.includes(widgetFamily)) {
+    // No background: iOS draws lock screen widgets in its own style.
+    await buildLockScreenWidget(widget, widgetFamily)
+    return widget
+  }
+
   const items = layouts[widgetFamily]
   if (!items) {
     throw t("errors.unsupportedWidgetSize")
   }
 
-  widget = new ListWidget()
-  externalLink && (widget.url = externalLink)
-  widget.refreshAfterDate = getNextRefreshDate()
-
   // Top/bottom padding keeps the first and last line away from the rounded corners
   // (the bottom used to be -3, which pushed "Update: ..." into the corner).
-  widget.setPadding(5, 10, 6, 10)
+  // The iPad widget has room to spare, so it keeps more distance from the corners.
+  if (widgetFamily === "extraLarge") {
+    widget.setPadding(8, 14, 10, 14)
+  } else {
+    widget.setPadding(5, 10, 6, 10)
+  }
   widget.spacing = -1.2
 
   // Each layout entry is a function. Calling it adds the next row, column or item.
@@ -587,6 +699,162 @@ async function buildWidget() {
 
   await applyBackground(widget)
   return widget
+}
+
+// Small widget: place, current temperature with icon, condition, high/low, nowcast.
+async function buildSmallWidget(target) {
+  await ensureWeatherAndSolarData()
+  target.setPadding(12, 14, 12, 12)
+
+  const current = weatherData.current
+  const today = weatherData.daily[0]
+
+  // First line: place on the left, weather icon on the right.
+  const top = target.addStack()
+  top.layoutHorizontally()
+  top.centerAlignContent()
+  const place = provideText(locationData.locality, top, textFormat.smallLocation)
+  place.lineLimit = 1
+  top.addSpacer()
+  addConditionIcon(top, current.weather[0].id, isNight(currentDate), 22)
+
+  target.addSpacer(2)
+  provideText(Math.round(current.temp) + "°", target, textFormat.smallTemp)
+  target.addSpacer()
+
+  const description = provideText(
+    getLocalizedConditionDescription(current.weather[0].id, current.weather[0].description),
+    target,
+    textFormat.smallInfo
+  )
+  description.lineLimit = 1
+
+  provideText(formatHighLow(today), target, textFormat.smallInfo)
+
+  const nowcastInfo = buildNowcast()
+  if (nowcastInfo.text) {
+    const line = provideText(
+      nowcastInfo.text,
+      target,
+      nowcastInfo.raining ? textFormat.nowcastRain : textFormat.nowcastDry
+    )
+    line.lineLimit = 1
+    line.minimumScaleFactor = 0.8
+  }
+}
+
+// Lock screen widgets (iOS 16+). iOS renders them monochrome in the lock screen style.
+//   accessoryCircular     icon and temperature
+//   accessoryRectangular  place and temperature, condition with high/low, nowcast
+//   accessoryInline       one line above the clock: icon and "9° · Trocken bis 17:00"
+async function buildLockScreenWidget(target, family) {
+  await ensureWeatherAndSolarData()
+  const current = weatherData.current
+  const conditionId = current.weather[0].id
+  const temperature = Math.round(current.temp) + "°"
+  const nowcastInfo = buildNowcast()
+
+  if (family === "accessoryInline") {
+    // Inline widgets show at most one image and one text.
+    addConditionIcon(target, conditionId, isNight(currentDate), 14)
+    const parts = [temperature]
+    parts.push(
+      nowcastInfo.text ||
+        getLocalizedConditionDescription(conditionId, current.weather[0].description)
+    )
+    provideText(parts.join(" · "), target, textFormat.lockText)
+    return
+  }
+
+  if (family === "accessoryCircular") {
+    target.addAccessoryWidgetBackground = true
+    target.setPadding(4, 4, 4, 4)
+    target.addSpacer()
+    const iconRow = target.addStack()
+    iconRow.addSpacer()
+    addConditionIcon(iconRow, conditionId, isNight(currentDate), 20)
+    iconRow.addSpacer()
+    const tempRow = target.addStack()
+    tempRow.addSpacer()
+    provideText(temperature, tempRow, textFormat.lockTemp)
+    tempRow.addSpacer()
+    target.addSpacer()
+    return
+  }
+
+  // accessoryRectangular
+  target.setPadding(0, 0, 0, 0)
+  const top = target.addStack()
+  top.layoutHorizontally()
+  top.centerAlignContent()
+  addConditionIcon(top, conditionId, isNight(currentDate), 15)
+  top.addSpacer(4)
+  const title = provideText(temperature + " " + locationData.locality, top, textFormat.lockTitle)
+  title.lineLimit = 1
+
+  const condition = provideText(
+    getLocalizedConditionDescription(conditionId, current.weather[0].description) +
+      " · " +
+      formatHighLow(weatherData.daily[0]),
+    target,
+    textFormat.lockText
+  )
+  condition.lineLimit = 1
+
+  if (nowcastInfo.text) {
+    const line = provideText(nowcastInfo.text, target, textFormat.lockText)
+    line.lineLimit = 1
+  }
+  target.addSpacer()
+}
+
+// Adds the SF Symbol for a weather condition as a white widget image.
+function addConditionIcon(container, conditionId, isNightTime, size) {
+  const previousNight = night
+  night = isNightTime
+  const image = container.addImage(symbolForCondition(conditionId))
+  night = previousNight
+  image.imageSize = new Size(size, size)
+  image.tintColor = Color.white()
+  return image
+}
+
+// "↑ 9°  ↓ 7°"
+function formatHighLow(day) {
+  return "↑ " + Math.round(day.temp.max) + "°  ↓ " + Math.round(day.temp.min) + "°"
+}
+
+// URL for a tap on the widget, see the tapTarget setting.
+function getTapUrl() {
+  if (tapTarget === "none" || !tapTarget) {
+    return null
+  }
+
+  // A complete URL (or app link) is used as it is.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(tapTarget)) {
+    return tapTarget
+  }
+
+  const lat = Number(locationData.latitude)
+  const lon = Number(locationData.longitude)
+
+  switch (tapTarget) {
+    case "windy":
+      return "https://www.windy.com/?" + lat.toFixed(3) + "," + lon.toFixed(3) + ",10"
+    case "weathercom":
+      return "https://weather.com/weather/today/l/" + lat.toFixed(3) + "," + lon.toFixed(3)
+    case "apple":
+      return "weather://"
+    default: {
+      // meteoblue writes positions like "49.488N8.466E".
+      const position =
+        Math.abs(lat).toFixed(3) +
+        (lat >= 0 ? "N" : "S") +
+        Math.abs(lon).toFixed(3) +
+        (lon >= 0 ? "E" : "W")
+      return "https://www.meteoblue.com/weather/week/" + position
+    }
+  }
 }
 
 // A minimal widget that explains what went wrong.
@@ -756,6 +1024,12 @@ function space(input = null) {
     return spacer
   }
   input.addSpacer()
+}
+
+// Flexible horizontal space between two columns of a row. ("space" adds its spacer
+// to the current column, which is a vertical stack, so it would stretch vertically.)
+function gap() {
+  currentRow.addSpacer()
 }
 
 // Change the current alignment to right.
@@ -1459,7 +1733,6 @@ async function currentLoc(column) {
     format: textFormat.location,
     paddingValues: [0, 0, 0, 0],
     layoutHorizontally: true,
-    applyWeatherUrl: true,
   })
 }
 
@@ -1473,7 +1746,6 @@ async function desconly(column) {
     },
     format: textFormat.desconly,
     paddingValues: [0, 0, 0, 0],
-    applyWeatherUrl: true,
   })
 }
 
@@ -1483,7 +1755,6 @@ async function maxtemp(column) {
     ensure: ensureWeatherData,
     text: () => t("labels.max") + " " + Math.round(weatherData.daily[0].temp.max).toString() + "°",
     format: textFormat.HiLotemp,
-    applyWeatherUrl: true,
   })
 }
 
@@ -1491,14 +1762,8 @@ async function maxtemp(column) {
 async function maxmintemp(column) {
   return renderTextItem(column, {
     ensure: ensureWeatherData,
-    text: () =>
-      "↑ " +
-      Math.round(weatherData.daily[0].temp.max) +
-      "°   ↓ " +
-      Math.round(weatherData.daily[0].temp.min) +
-      "°",
+    text: () => formatHighLow(weatherData.daily[0]),
     format: textFormat.HiLotemp,
-    applyWeatherUrl: true,
   })
 }
 
@@ -1508,7 +1773,6 @@ async function mintemp(column) {
     ensure: ensureWeatherData,
     text: () => t("labels.min") + " " + Math.round(weatherData.daily[0].temp.min).toString() + "°",
     format: textFormat.HiLotemp,
-    applyWeatherUrl: true,
   })
 }
 
@@ -1732,16 +1996,6 @@ function closeTo(time) {
   return Math.abs(currentDate.getTime() - time) / 60000
 }
 
-function getWeatherPageUrl() {
-  return (
-    "https://weather.com/weather/today/l/" + locationData.latitude + "," + locationData.longitude
-  )
-}
-
-function applyWeatherPageUrl(target) {
-  target.url = getWeatherPageUrl()
-}
-
 function createItemStack(column, options = {}) {
   const stack = align(column)
   const paddingValues = options.paddingValues || [padding, 0, 0, 0]
@@ -1754,11 +2008,6 @@ function createItemStack(column, options = {}) {
 
   if (options.centerAlignContent) {
     stack.centerAlignContent()
-  }
-
-  // A custom externalLink wins over the weather.com default for every tap target.
-  if (options.applyWeatherUrl && !externalLink) {
-    applyWeatherPageUrl(stack)
   }
 
   if (options.borderWidth != null) {

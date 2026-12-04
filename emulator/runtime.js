@@ -39,21 +39,54 @@ const DEFAULT_WIDGET_SIZES = {
   large: { width: 360, height: 379 },
   medium: { width: 360, height: 170 },
   small: { width: 170, height: 170 },
+  extraLarge: { width: 748, height: 356 },
+  accessoryCircular: { width: 76, height: 76 },
+  accessoryRectangular: { width: 160, height: 72 },
+  accessoryInline: { width: 248, height: 26 },
 }
 
-// Widget sizes in points per iPhone screen size (portrait), from Apple's Human Interface
+// Widget sizes in points per screen size (portrait), from Apple's Human Interface
 // Guidelines. Choose one with "device" in emulator.config.json.
 // "402x874" (iPhone 16 Pro / 17 Pro / 17) is not in Apple's table; its large size was
-// measured from a home screen screenshot, medium and small are scaled from that.
+// measured from a home screen screenshot, medium and small are scaled from that, and
+// the lock screen sizes are taken from the next smaller iPhone (393x852).
+// iPads have no lock screen widgets in this table, but the extra large size.
 const DEVICE_WIDGET_SIZES = {
-  "440x956": { small: [170, 170], medium: [364, 170], large: [364, 382] },
-  "430x932": { small: [170, 170], medium: [364, 170], large: [364, 382] },
-  "428x926": { small: [170, 170], medium: [364, 170], large: [364, 382] },
-  "414x896": { small: [169, 169], medium: [360, 169], large: [360, 379] },
-  "402x874": { small: [164, 164], medium: [350, 164], large: [350, 366] },
-  "393x852": { small: [158, 158], medium: [338, 158], large: [338, 354] },
-  "390x844": { small: [158, 158], medium: [338, 158], large: [338, 354] },
-  "375x812": { small: [155, 155], medium: [329, 155], large: [329, 345] },
+  "440x956": iphone([170, 170], [364, 170], [364, 382], [76, 76], [172, 76], [257, 26]),
+  "430x932": iphone([170, 170], [364, 170], [364, 382], [76, 76], [172, 76], [257, 26]),
+  "428x926": iphone([170, 170], [364, 170], [364, 382], [76, 76], [172, 76], [257, 26]),
+  "414x896": iphone([169, 169], [360, 169], [360, 379], [76, 76], [160, 72], [248, 26]),
+  "402x874": iphone([164, 164], [350, 164], [350, 366], [72, 72], [160, 72], [234, 26]),
+  "393x852": iphone([158, 158], [338, 158], [338, 354], [72, 72], [160, 72], [234, 26]),
+  "390x844": iphone([158, 158], [338, 158], [338, 354], [72, 72], [160, 72], [234, 26]),
+  "375x812": iphone([155, 155], [329, 155], [329, 345], [72, 72], [157, 72], [225, 26]),
+  // iPads
+  "1024x1366": ipad(160, 356, 748), // iPad Pro 12.9"
+  "1032x1376": ipad(160, 356, 748), // iPad Pro 13" (M4), not in Apple's table, assumed like 12.9"
+  "834x1194": ipad(136, 300, 628), // iPad Pro 11"
+  "820x1180": ipad(136, 300, 628), // iPad Air, iPad 10th gen.
+  "810x1080": ipad(124, 272, 568), // iPad 9th gen.
+  "744x1133": ipad(120, 260, 540), // iPad mini
+}
+
+function iphone(small, medium, large, circular, rectangular, inline) {
+  return {
+    small,
+    medium,
+    large,
+    accessoryCircular: circular,
+    accessoryRectangular: rectangular,
+    accessoryInline: inline,
+  }
+}
+
+function ipad(small, wide, extraLargeWidth) {
+  return {
+    small: [small, small],
+    medium: [wide, small],
+    large: [wide, wide],
+    extraLarge: [extraLargeWidth, wide],
+  }
 }
 
 // Resolves "device" and "widgetSizes" from the config. widgetSizes wins, so single
@@ -253,7 +286,7 @@ function clampPadding(value) {
 }
 
 function widgetSizeForFamily(family, overrides = {}) {
-  const normalizedFamily = family === "small" || family === "medium" ? family : "large"
+  const normalizedFamily = DEFAULT_WIDGET_SIZES[family] ? family : "large"
   const fallbackSize = DEFAULT_WIDGET_SIZES[normalizedFamily]
   const override = overrides?.[normalizedFamily]
 
@@ -752,7 +785,8 @@ class WidgetStack {
   constructor(kind = "stack") {
     this.type = kind
     this.children = []
-    this.layout = "vertical"
+    // Like Scriptable: stacks are horizontal by default, only ListWidget is vertical.
+    this.layout = kind === "widget" ? "vertical" : "horizontal"
     this.padding = { top: 0, right: 0, bottom: 0, left: 0 }
     this.spacing = 0
     this.size = new Size(0, 0)
@@ -828,9 +862,19 @@ class ListWidget extends WidgetStack {
     this.backgroundGradient = null
     this.backgroundImage = null
     this.refreshAfterDate = null
+    // Lock screen: grey circle/rounded rectangle behind the content.
+    this.addAccessoryWidgetBackground = false
   }
 
   async presentLarge() {}
+
+  async presentExtraLarge() {}
+
+  async presentAccessoryCircular() {}
+
+  async presentAccessoryRectangular() {}
+
+  async presentAccessoryInline() {}
 
   async presentMedium() {}
 
@@ -843,6 +887,7 @@ class ListWidget extends WidgetStack {
       backgroundGradient: this.backgroundGradient,
       backgroundImage: serializeImage(this.backgroundImage),
       refreshAfterDate: this.refreshAfterDate,
+      addAccessoryWidgetBackground: this.addAccessoryWidgetBackground,
     }
   }
 }
@@ -1153,6 +1198,7 @@ class Runtime {
         // The emulator renders the home screen widget, so runsInWidget is true and
         // the script uses widgetFamily (not its widgetPreview setting).
         runsInWidget: true,
+        runsInAccessoryWidget: String(runtime.options.widgetFamily).startsWith("accessory"),
         widgetFamily: runtime.options.widgetFamily,
       },
       Date: createSandboxDate(runtime.clock),
@@ -1217,7 +1263,18 @@ function isFlexibleMainAxisChild(node, parentLayout) {
     return !(node.size?.width > 0)
   }
 
-  return false
+  // Vertical parent: like in SwiftUI, a stack grows in height when a flexible spacer
+  // somewhere inside it pushes vertically (e.g. "row, column, space" in a layout).
+  return !(node.size?.height > 0) && containsVerticalFlexSpacer(node)
+}
+
+function containsVerticalFlexSpacer(node) {
+  return node.children.some((child) => {
+    if (child.type === "spacer") {
+      return child.length == null && node.layout !== "horizontal"
+    }
+    return isContainerNode(child) && !(child.size?.height > 0) && containsVerticalFlexSpacer(child)
+  })
 }
 
 function getContentAlignment(node) {
@@ -1300,16 +1357,41 @@ function renderNode(node, parentLayout = "vertical") {
   return `<${tag} class="widget-block ${isWidget ? "widget-root" : "widget-stack"}"${href} style="${blockStyle}">${childrenHtml}</${tag}>`
 }
 
+// Lock screen widgets have no own background. iOS draws them monochrome on the
+// wallpaper, optionally on a grey shape (addAccessoryWidgetBackground). The preview
+// imitates that with a grey filter and a dashed outline that shows the widget size.
+function lockScreenFrameStyle(family, widget) {
+  if (!String(family).startsWith("accessory")) {
+    return null
+  }
+  const shape = widget.addAccessoryWidgetBackground ? "rgba(255,255,255,0.18)" : "transparent"
+  return {
+    background: `background:${shape};`,
+    radius:
+      family === "accessoryCircular" ? "50%" : family === "accessoryRectangular" ? "12px" : "6px",
+    extra:
+      "filter: grayscale(1) brightness(1.15); box-shadow: none; border: 1px dashed rgba(255,255,255,0.25);",
+    // iOS puts the image and the text of an inline widget into one line.
+    css:
+      family === "accessoryInline"
+        ? ".widget-root { flex-direction: row !important; align-items: center !important; gap: 4px !important; }"
+        : "",
+  }
+}
+
 async function renderWidgetToHtml(widget, options) {
   const familySize = widgetSizeForFamily(options.family, options.widgetSizes)
   currentFontMode = options.font === "inter" ? "inter" : "auto"
-  const background = widget.backgroundImage
-    ? `background-image:url('${imageDataUri(widget.backgroundImage)}');background-size:cover;background-position:center;`
-    : widget.backgroundGradient
-      ? `background:${gradientCss(widget.backgroundGradient)};`
-      : widget.backgroundColor
-        ? `background:${colorCss(widget.backgroundColor)};`
-        : "background:#0b1320;"
+  const frameStyle = lockScreenFrameStyle(options.family, widget)
+  const background = frameStyle
+    ? frameStyle.background
+    : widget.backgroundImage
+      ? `background-image:url('${imageDataUri(widget.backgroundImage)}');background-size:cover;background-position:center;`
+      : widget.backgroundGradient
+        ? `background:${gradientCss(widget.backgroundGradient)};`
+        : widget.backgroundColor
+          ? `background:${colorCss(widget.backgroundColor)};`
+          : "background:#0b1320;"
 
   const widgetHtml = renderNode(widget)
 
@@ -1365,12 +1447,13 @@ async function renderWidgetToHtml(widget, options) {
     .widget-frame {
       width: ${familySize.width}px;
       height: ${familySize.height}px;
-      border-radius: 30px; /* measured on an iPhone home screen screenshot */
+      border-radius: ${frameStyle ? frameStyle.radius : "30px"}; /* 30px measured on an iPhone home screen */
       padding: 0;
       border: 1px solid var(--frame);
       box-shadow: var(--card-shadow);
       overflow: hidden;
       ${background}
+      ${frameStyle ? frameStyle.extra : ""}
     }
 
     .widget-root {
@@ -1378,6 +1461,8 @@ async function renderWidgetToHtml(widget, options) {
       min-height: ${familySize.height}px;
       text-decoration: none;
     }
+
+    ${frameStyle ? frameStyle.css : ""}
 
     .widget-stack {
       max-width: 100%;
