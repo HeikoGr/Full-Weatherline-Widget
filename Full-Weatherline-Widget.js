@@ -99,7 +99,8 @@ const weatherSettings = {
 }
 
 // Save the last raw weather response to Scriptable documents for debugging.
-const saveWeatherApiResponse = true
+// Only switch this on while hunting a problem: it writes a file on every refresh.
+const saveWeatherApiResponse = false
 
 // Base palette for the entire widget.
 const palette = {
@@ -920,9 +921,11 @@ async function setupSolarData() {
     throw t("errors.missingSolarData")
   }
 
+  // daily[0] is today. With fresh data it holds the same times as current.sunrise/sunset;
+  // with an old cache it is still today, because dropPastForecast() removed past days.
   solarData = {
-    sunrise: epochToDate(weatherData.current.sunrise).getTime(),
-    sunset: epochToDate(weatherData.current.sunset).getTime(),
+    sunrise: epochToDate(weatherData.daily[0].sunrise).getTime(),
+    sunset: epochToDate(weatherData.daily[0].sunset).getTime(),
     tomorrow: epochToDate(weatherData.daily[1].sunrise).getTime(),
   }
 }
@@ -1243,7 +1246,6 @@ function wmoToOpenWeatherId(code) {
     86: 621, // heavy snow showers
     95: 211, // thunderstorm
     96: 202, // thunderstorm with slight hail
-    97: 212, // heavy thunderstorm
     99: 202, // thunderstorm with heavy hail
   }
   return map[code] ?? 804
@@ -1262,9 +1264,15 @@ async function fetchDwdAlerts() {
     const response = await loadJson(url)
     const nowMs = Date.now()
 
+    // The widget only names the first warning, so put the most severe one first.
+    // Unknown severities count as the lowest level.
+    const severityRank = { minor: 1, moderate: 2, severe: 3, extreme: 4 }
+    const rank = (alert) => severityRank[alert.severity] || 0
+
     return (response.alerts || [])
       .filter((alert) => alert.status !== "test")
       .filter((alert) => !alert.expires || new Date(alert.expires).getTime() > nowMs)
+      .sort((a, b) => rank(b) - rank(a))
       .map((alert) => {
         const event =
           languageCode === "de"
@@ -1350,12 +1358,37 @@ async function setupWeather() {
 
   const cached = readCachedWeather(cachePath)
   if (cached) {
+    dropPastForecast(cached)
     weatherData = cached
     weatherData.fromCache = true
     return
   }
 
   throw getWeatherDataError(freshData, requestError)
+}
+
+// Cached data gets older with every failed refresh. Hours and days that are already
+// over would still be drawn, with the oldest hour labelled "Now". So we drop them,
+// as long as enough entries remain for the charts (at least two each).
+function dropPastForecast(data) {
+  const nowSeconds = currentDate.getTime() / 1000
+
+  const upcomingHours = data.hourly.filter((hour) => hour.dt + 3600 > nowSeconds)
+  if (upcomingHours.length >= 2) {
+    data.hourly = upcomingHours
+  }
+
+  const startOfToday =
+    new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate()).getTime() /
+    1000
+  const upcomingDays = data.daily.filter((day) => day.dt >= startOfToday)
+  if (upcomingDays.length >= 2) {
+    data.daily = upcomingDays
+  }
+
+  // After more than an hour the "current" values no longer describe the present.
+  // The hourly chart then starts with the forecast of this hour instead of "Now".
+  data.currentOutdated = currentDate.getTime() - data.fetchedAt > 60 * 60 * 1000
 }
 
 async function ensureLocationData() {
@@ -2001,9 +2034,11 @@ function buildHourlyDiagramModel() {
   // The first point ("Now") shows the current temperature, not hourly[0].temp.
   // So the scale must be computed from exactly the values we draw, otherwise
   // the line can run out of the chart when both values differ.
+  // With an old cache (currentOutdated) there is no "Now": every point is a forecast hour.
+  const showsCurrent = (i) => i == 0 && !weatherData.currentOutdated
   const temps = []
   for (let i = 0; i <= segmentCount; i++) {
-    const value = i == 0 ? weatherData.current.temp : weatherData.hourly[i].temp
+    const value = showsCurrent(i) ? weatherData.current.temp : weatherData.hourly[i].temp
     temps.push(shouldRound(roundedGraph, value))
   }
   const min = Math.min(...temps)
@@ -2013,16 +2048,17 @@ function buildHourlyDiagramModel() {
   const points = []
   for (let i = 0; i <= segmentCount; i++) {
     const hourData = weatherData.hourly[i]
-    const currentTemp = i == 0 ? weatherData.current.temp : hourData.temp
+    const currentTemp = showsCurrent(i) ? weatherData.current.temp : hourData.temp
     const delta = diff > 0 ? (temps[i] - min) / diff : 0.5
     const nextDelta = i < segmentCount && diff > 0 ? (temps[i + 1] - min) / diff : 0.5
     const dayData = findDailyDataForEpoch(hourData.dt)
     const isNightMode = hourData.dt > dayData.sunset || hourData.dt < dayData.sunrise
-    const condition = i == 0 ? weatherData.current.weather[0].id : hourData.weather[0].id
+    const condition = showsCurrent(i) ? weatherData.current.weather[0].id : hourData.weather[0].id
     const graphBaseX = spacing * i + fromLeft
     const contentBaseX = graphBaseX - fromLeft
-    const tempLayout =
-      i == 0 ? diagramSettings.hourly.currentTemp : diagramSettings.hourly.forecastTemp
+    const tempLayout = showsCurrent(i)
+      ? diagramSettings.hourly.currentTemp
+      : diagramSettings.hourly.forecastTemp
 
     points.push({
       condition,
@@ -2030,7 +2066,7 @@ function buildHourlyDiagramModel() {
       contentBaseX,
       delta,
       graphBaseX,
-      hourLabel: i == 0 ? t("diagram.now") : formatDiagramHour(hourData.dt),
+      hourLabel: showsCurrent(i) ? t("diagram.now") : formatDiagramHour(hourData.dt),
       isNightMode,
       precip: hourData.precip || 0,
       nextDelta: i < segmentCount ? nextDelta : null,
@@ -2151,7 +2187,10 @@ function buildDailyDiagramModel() {
     const nextTemp = shouldRound(roundedGraph, weatherData.daily[i + 1].temp.max)
     const delta = diff > 0 ? (temp - min) / diff : 0.5
     const nextDelta = diff > 0 ? (nextTemp - min) / diff : 0.5
-    const condition = i == 0 ? weatherData.current.weather[0].id : dayData.weather[0].id
+    const condition =
+      i == 0 && !weatherData.currentOutdated
+        ? weatherData.current.weather[0].id
+        : dayData.weather[0].id
     const graphBaseX = spacing * i + fromLeft
     const contentBaseX = graphBaseX - fromLeft
 
@@ -2174,7 +2213,10 @@ function buildDailyDiagramModel() {
     const nextTemp = shouldRound(roundedGraph, weatherData.daily[i + 1].temp.min)
     const delta = diff > 0 ? (temp - min) / diff : 0.5
     const nextDelta = diff > 0 ? (nextTemp - min) / diff : 0.5
-    const condition = i == 0 ? weatherData.current.weather[0].id : dayData.weather[0].id
+    const condition =
+      i == 0 && !weatherData.currentOutdated
+        ? weatherData.current.weather[0].id
+        : dayData.weather[0].id
     const graphBaseX = spacing * i + fromLeft + spacing / 2
     const contentBaseX = graphBaseX - fromLeft
 
