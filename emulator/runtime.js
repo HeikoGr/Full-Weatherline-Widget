@@ -734,6 +734,7 @@ class ListWidget extends WidgetStack {
     this.backgroundColor = null
     this.backgroundGradient = null
     this.backgroundImage = null
+    this.refreshAfterDate = null
   }
 
   async presentLarge() {}
@@ -748,6 +749,7 @@ class ListWidget extends WidgetStack {
       backgroundColor: this.backgroundColor,
       backgroundGradient: this.backgroundGradient,
       backgroundImage: serializeImage(this.backgroundImage),
+      refreshAfterDate: this.refreshAfterDate,
     }
   }
 }
@@ -832,6 +834,11 @@ function buildMockWeather(options) {
       uvi: Math.max(0, 4 - Math.abs(12 - index) * 0.4),
       wind_speed: 3.1 + (index % 5) * 0.8,
       pop: index % 5 === 0 ? 0.45 : 0.12,
+      // Rain amounts for the hours with rain conditions (500), so the chart shows bars.
+      rain:
+        baseConditions[index % baseConditions.length] === 500
+          ? { "1h": 0.4 + index * 0.3 }
+          : undefined,
       weather: [
         {
           id: baseConditions[index % baseConditions.length],
@@ -868,10 +875,17 @@ function buildMockWeather(options) {
     }
   })
 
+  // Minute-by-minute rain for the next hour: dry for 25 minutes, then rain.
+  const minutely = Array.from({ length: 61 }, (_, index) => ({
+    dt: Math.floor(now.getTime() / 60000) * 60 + index * 60,
+    precipitation: index >= 25 ? 1.2 : 0,
+  }))
+
   return {
     lat: options.location.latitude,
     lon: options.location.longitude,
     timezone: "Europe/Berlin",
+    minutely,
     current: {
       dt: Math.floor(now.getTime() / 1000),
       sunrise: daily[0].sunrise,
@@ -1024,6 +1038,7 @@ class Runtime {
       },
       scriptPath: options.scriptPath,
       showAlerts: Boolean(options.showAlerts),
+      keychain: options.keychain || {},
     }
     this.widget = null
     this.documentsDir = path.join(path.dirname(this.options.scriptPath), ".scriptable-documents")
@@ -1086,6 +1101,24 @@ class Runtime {
       reverseGeocode: async () => [{ locality: runtime.options.location.locality }],
     }
 
+    // In-memory Keychain. With mock weather it already holds a dummy API key,
+    // so the widget does not stop with "missing API key".
+    const keychainStore = new Map(Object.entries(runtime.options.keychain || {}))
+    if (runtime.options.useMockWeather && !keychainStore.has("weatherline-openweather-api-key")) {
+      keychainStore.set("weatherline-openweather-api-key", "mock-api-key")
+    }
+    const Keychain = {
+      contains: (key) => keychainStore.has(key),
+      get: (key) => {
+        if (!keychainStore.has(key)) {
+          throw new Error(`Keychain enthaelt keinen Eintrag fuer ${key}`)
+        }
+        return keychainStore.get(key)
+      },
+      set: (key, value) => keychainStore.set(key, value),
+      remove: (key) => keychainStore.delete(key),
+    }
+
     const Photos = {
       fromLibrary: async () => ({
         type: "canvas-image",
@@ -1117,6 +1150,7 @@ class Runtime {
       Request: BoundRequest,
       Device,
       FileManager: BoundFileManager,
+      Keychain,
       Location,
       Photos,
       SFSymbol,

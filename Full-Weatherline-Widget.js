@@ -16,7 +16,10 @@
  * ================================================================
  */
 
-// Get a free API key at https://openweathermap.org/appid
+// OpenWeather API key. Get one at https://openweathermap.org/appid
+// Enter it here once and run the script inside the Scriptable app: the key is then
+// stored in the iOS Keychain and you can clear this line again ("").
+// That way your key never ends up in Git when you push this file.
 const apiKey = ""
 
 // Language code for weather descriptions and date labels.
@@ -43,6 +46,10 @@ const imageBackground = false
 // Set to true once to trigger a new photo selection, then set back to false.
 // The photo picker only works when the script runs inside the Scriptable app.
 const forceImageUpdate = false
+
+// Ask iOS to refresh the widget after this many minutes.
+// iOS treats it as a wish, not a guarantee, but without it updates can be rarer.
+const refreshIntervalMinutes = 15
 
 // Padding (in points) added around each widget item.
 const padding = 0
@@ -105,13 +112,19 @@ const textFormat = {
   updatetxt: { size: 8, color: palette.textMuted.slice(1), font: "light", opacity: 1 },
   updatewarning: { size: 8, color: palette.warning.slice(1), font: "bold", opacity: 1 },
   alertstxt: { size: 10, color: palette.accent.slice(1), font: "bold", opacity: 1 },
+  nowcastRain: { size: 11, color: palette.rain.slice(1), font: "semibold", opacity: 1 },
+  nowcastDry: { size: 11, color: palette.textSecondary.slice(1), font: "regular", opacity: 1 },
 }
+
+// Rain intensity (mm per hour) from which the short-term forecast counts as "raining".
+const nowcastRainThreshold = 0.1
 
 // Accent colors built from the palette hex values.
 const accentColor = new Color(palette.accent, 1)
 const nightColor = new Color(palette.night, 1)
 const linecolor = new Color(palette.line, 1)
 const rainColor = new Color(palette.rain, 1)
+const rainBarColor = new Color(palette.rain, 0.55)
 
 // Shadow overlays — opacity is 0 when showShadows is false.
 const shadowOpacity = showShadows ? 1 : 0
@@ -143,6 +156,13 @@ const diagramSettings = {
     labelXOffset: 25,
     labelWidth: 50,
     labelHeight: 21,
+    // Precipitation bars at the bottom of the hourly chart.
+    rainBar: {
+      maxHeight: 60,
+      maxWidth: 34,
+      // Amount (mm per hour) that fills the full bar height. More is capped.
+      fullScaleMm: 8,
+    },
     currentTemp: {
       fontSize: 40,
       xOffset: 12,
@@ -197,7 +217,7 @@ const itemsLarge = [
 
   row(13),
     column,        left,   desconly,
-    column,        center,     space,
+    column,        center, nowcast,
     column,        right,  mintemp,
 
   row(130),
@@ -263,7 +283,7 @@ const itemsMedium = [
 
   row(13),
     column,        left,   desconly,
-    column,        center,     space,
+    column,        center, nowcast,
     column,        right,  mintemp,
 
   row(130),
@@ -291,6 +311,13 @@ const i18n = {
       wind: "Wind",
       uvIndex: "UV-Index",
       clouds: "Wolken",
+      windGusts: "Wind (Böen)",
+    },
+    nowcast: {
+      rainFrom: "Regen ab",
+      rainUntil: "Regen bis",
+      rainOngoing: "Regen hält an",
+      dryUntil: "Trocken bis",
     },
     diagram: {
       now: "Jetzt",
@@ -306,6 +333,8 @@ const i18n = {
       unsupportedWidgetSize: "Widget-Größe wird nicht unterstützt",
       noOfflineCache: "Kein Cache gespeichert und offline",
       noLocation: "Standort konnte nicht ermittelt werden",
+      missingApiKey:
+        "Kein OpenWeather-API-Key: bitte oben im Script eintragen und einmal in Scriptable ausführen",
       missingSolarData: "Wetterdaten enthalten keine Sonnenauf- und Untergangsdaten",
       invalidWeatherData: "OpenWeather hat unvollständige Wetterdaten geliefert",
       weatherApiError: "OpenWeather-Fehler",
@@ -367,6 +396,13 @@ const i18n = {
       wind: "Wind",
       uvIndex: "UV-Index",
       clouds: "Clouds",
+      windGusts: "Wind (gusts)",
+    },
+    nowcast: {
+      rainFrom: "Rain from",
+      rainUntil: "Rain until",
+      rainOngoing: "Rain continues",
+      dryUntil: "Dry until",
     },
     diagram: {
       now: "Now",
@@ -382,6 +418,8 @@ const i18n = {
       unsupportedWidgetSize: "Widget size not supported",
       noOfflineCache: "No cache saved but you are offline",
       noLocation: "Could not determine your location",
+      missingApiKey:
+        "No OpenWeather API key: enter it at the top of the script and run it once in Scriptable",
       missingSolarData: "Weather data does not contain sunrise/sunset information",
       invalidWeatherData: "OpenWeather returned incomplete weather data",
       weatherApiError: "OpenWeather error",
@@ -508,6 +546,7 @@ async function buildWidget() {
 
   widget = new ListWidget()
   externalLink && (widget.url = externalLink)
+  widget.refreshAfterDate = getNextRefreshDate()
 
   widget.setPadding(3, 10, -3, 10)
   widget.spacing = -1.2
@@ -525,6 +564,7 @@ async function buildWidget() {
 function buildErrorWidget(error) {
   const errorWidget = new ListWidget()
   errorWidget.setPadding(14, 14, 14, 14)
+  errorWidget.refreshAfterDate = getNextRefreshDate()
 
   const gradient = new LinearGradient()
   gradient.colors = [new Color("142C52"), new Color("1B416F")]
@@ -543,6 +583,10 @@ function buildErrorWidget(error) {
 
   errorWidget.addSpacer()
   return errorWidget
+}
+
+function getNextRefreshDate() {
+  return new Date(Date.now() + refreshIntervalMinutes * 60 * 1000)
 }
 
 /*
@@ -933,10 +977,31 @@ function saveWeatherResponseSnapshot(data, source) {
   }
 }
 
-// Fetch the raw OpenWeather One Call response.
+// Returns the OpenWeather API key.
+// A key in the setup section is copied to the iOS Keychain; afterwards the
+// setup line can stay empty and the key is read from the Keychain.
+function getOpenWeatherApiKey() {
+  const keychainKey = "weatherline-openweather-api-key"
+
+  if (apiKey) {
+    Keychain.set(keychainKey, apiKey)
+    return apiKey
+  }
+
+  if (Keychain.contains(keychainKey)) {
+    return Keychain.get(keychainKey)
+  }
+
+  throw t("errors.missingApiKey")
+}
+
+// Fetch the OpenWeather One Call response and convert it to the widget's data model.
 async function fetchOpenWeather() {
-  let exclude = "minutely"
-  if (!showAlerts) exclude = exclude + ",alerts"
+  const key = getOpenWeatherApiKey()
+
+  // "minutely" (rain per minute for the next hour) is now used for the rain nowcast.
+  let exclude = ""
+  if (!showAlerts) exclude = "alerts"
 
   const weatherReq =
     "https://api.openweathermap.org/data/3.0/onecall?lat=" +
@@ -950,9 +1015,40 @@ async function fetchOpenWeather() {
     "&lang=" +
     languageCode +
     "&appid=" +
-    apiKey
+    key
 
-  return await new Request(weatherReq).loadJSON()
+  const raw = normalizeWeatherData(await new Request(weatherReq).loadJSON())
+  saveWeatherResponseSnapshot(raw, "openweather")
+  return convertOpenWeather(raw)
+}
+
+// The widget's data model is the One Call format plus a few extra fields:
+//   hourly[i].precip  precipitation of that hour in mm (rain + snow)
+//   nowcast           { stepMinutes, points: [{ dt, mmPerHour }] } short-term rain forecast
+// Converting here keeps all drawing code independent from the data source.
+function convertOpenWeather(raw) {
+  if (!hasValidWeatherData(raw)) {
+    return raw
+  }
+
+  for (const hour of raw.hourly) {
+    const rainMm = (hour.rain && hour.rain["1h"]) || 0
+    const snowMm = (hour.snow && hour.snow["1h"]) || 0
+    hour.precip = rainMm + snowMm
+  }
+
+  if (Array.isArray(raw.minutely) && raw.minutely.length > 0) {
+    raw.nowcast = {
+      stepMinutes: 1,
+      points: raw.minutely.map((minute) => ({
+        dt: minute.dt,
+        mmPerHour: minute.precipitation || 0,
+      })),
+    }
+  }
+  delete raw.minutely
+
+  return raw
 }
 
 // Read the last successful response from the cache file, or null.
@@ -1000,8 +1096,7 @@ async function setupWeather() {
   let requestError = null
 
   try {
-    freshData = normalizeWeatherData(await fetchOpenWeather())
-    saveWeatherResponseSnapshot(freshData, "api")
+    freshData = await fetchOpenWeather()
   } catch (e) {
     requestError = e
   }
@@ -1143,13 +1238,31 @@ async function feelslike(column) {
   })
 }
 
-// Precipitation probability for the current hour (0–100 %).
+// Rain probability for the current hour, plus the amount when rain is expected.
+// Example: "45% 1,2 mm"
 async function rain(column) {
   return renderTextItem(column, {
     ensure: ensureWeatherData,
-    text: () => Math.round(100 * (weatherData.hourly[0].pop || 0)).toString() + "%",
+    text: () => {
+      const hour = weatherData.hourly[0]
+      const probability = Math.round(100 * (hour.pop || 0)).toString() + "%"
+      const amount = hour.precip >= 0.1 ? " " + formatPrecipitation(hour.precip) : ""
+      return probability + amount
+    },
     format: textFormat.databtm,
     rightAlign: true,
+  })
+}
+
+// Short-term rain forecast for the header, e.g. "Regen ab 14:20" or "Trocken bis 15:45".
+// Handy before a bike ride: OpenWeather gives one value per minute for the next hour,
+// Open-Meteo one value per 15 minutes for the next two hours.
+async function nowcast(column) {
+  return renderTextItem(column, {
+    ensure: ensureWeatherData,
+    text: () => buildNowcast().text,
+    format: () => (buildNowcast().raining ? textFormat.nowcastRain : textFormat.nowcastDry),
+    paddingValues: [0, 0, 0, 0],
   })
 }
 
@@ -1286,9 +1399,9 @@ async function pressuretxt(column) {
   return renderInfoLabel(column, "labels.pressure")
 }
 
-// "Wind" label.
+// "Wind (gusts)" label.
 async function windtxt(column) {
-  return renderInfoLabel(column, "labels.wind")
+  return renderInfoLabel(column, "labels.windGusts")
 }
 
 // "UV Index" label.
@@ -1500,13 +1613,72 @@ function formatPressureValue() {
   return currentPressure.toString() + unit
 }
 
+// Wind speed with gusts in brackets, e.g. "4 (9) m/s WSW".
+// For cycling the gusts are often more relevant than the average speed.
 function formatWindValue() {
   const unit = weatherSettings.units === "imperial" ? " mph" : " m/s"
-  const speed = Math.round(weatherData.current.wind_speed).toString() + unit
+  const average = Math.round(weatherData.current.wind_speed)
+  const gust = Math.round(weatherData.current.wind_gust || 0)
+  const gustText = gust > average ? " (" + gust + ")" : ""
+  const speed = average.toString() + gustText + unit
 
   // Without a direction we show only the speed (before: "4 m/s undefined").
   const direction = getWindDirection(weatherData.current.wind_deg)
   return direction ? speed + " " + direction : speed
+}
+
+// Precipitation is stored in mm. Imperial users get inches.
+function formatPrecipitation(mm) {
+  if (weatherSettings.units === "imperial") {
+    return (mm / 25.4).toFixed(2) + " in"
+  }
+
+  const value = mm < 10 ? mm.toFixed(1) : Math.round(mm).toString()
+  return (languageCode === "de" ? value.replace(".", ",") : value) + " mm"
+}
+
+// Turns the nowcast points into one short sentence.
+// Returns { text, raining }. Points that already lie in the past are ignored, so an
+// old cache does not show an outdated rain warning.
+function buildNowcast() {
+  const result = { text: "", raining: false }
+  const nowcastData = weatherData.nowcast
+  if (!nowcastData || !Array.isArray(nowcastData.points)) {
+    return result
+  }
+
+  const stepSeconds = (nowcastData.stepMinutes || 1) * 60
+  const nowSeconds = currentDate.getTime() / 1000
+  const points = nowcastData.points.filter((point) => point.dt + stepSeconds > nowSeconds)
+  if (points.length === 0) {
+    return result
+  }
+
+  const isWet = (point) => point.mmPerHour >= nowcastRainThreshold
+  const timeOf = (epoch) => formatWidgetTime(epochToDate(Math.max(epoch, nowSeconds)))
+
+  // Raining right now: when does it stop?
+  if (isWet(points[0])) {
+    const firstDry = points.find((point) => !isWet(point))
+    result.raining = true
+    result.text = firstDry
+      ? t("nowcast.rainUntil") + " " + timeOf(firstDry.dt)
+      : t("nowcast.rainOngoing")
+    return result
+  }
+
+  // Dry now: does rain start within the forecast window?
+  const firstWet = points.find(isWet)
+  if (firstWet) {
+    result.raining = true
+    result.text = t("nowcast.rainFrom") + " " + timeOf(firstWet.dt)
+    return result
+  }
+
+  // Dry for the whole window.
+  const windowEnd = points[points.length - 1].dt + stepSeconds
+  result.text = t("nowcast.dryUntil") + " " + timeOf(windowEnd)
+  return result
 }
 
 function getWindDirection(degrees) {
@@ -1623,6 +1795,7 @@ function buildHourlyDiagramModel() {
       graphBaseX,
       hourLabel: i == 0 ? t("diagram.now") : formatDiagramHour(hourData.dt),
       isNightMode,
+      precip: hourData.precip || 0,
       nextDelta: i < segmentCount ? nextDelta : null,
       tempFontSize: tempLayout.fontSize,
       tempHeight: tempLayout.height,
@@ -1648,6 +1821,11 @@ function renderHourlyDiagram(column, model) {
     1,
     linecolor
   )
+
+  // Draw the rain bars first, so lines and labels stay on top of them.
+  for (const point of model.points) {
+    drawRainBar(point.verticalX, point.precip, model.spacing)
+  }
 
   for (const point of model.points) {
     if (point.nextDelta != null) {
@@ -1926,6 +2104,26 @@ function drawTemperatureSegment(x1, x2, delta1, delta2, heightDiff, color) {
     4,
     color
   )
+}
+
+// A translucent bar for the precipitation of one hour, standing on the bottom of the
+// vertical hour line. A square-root scale keeps light rain visible next to heavy rain.
+function drawRainBar(centerX, precipMm, spacing) {
+  if (!precipMm || precipMm < 0.1) {
+    return
+  }
+
+  const settings = diagramSettings.hourly.rainBar
+  const ratio = Math.sqrt(Math.min(precipMm, settings.fullScaleMm) / settings.fullScaleMm)
+  const height = Math.max(4, ratio * settings.maxHeight)
+  const width = Math.min(settings.maxWidth, spacing * 0.5)
+  const bottom = diagramSettings.shared.verticalBottomY
+
+  const path = new Path()
+  path.addRoundedRect(new Rect(centerX - width / 2, bottom - height, width, height), 3, 3)
+  drawContext.addPath(path)
+  drawContext.setFillColor(rainBarColor)
+  drawContext.fillPath()
 }
 
 function drawShadowedTextC(text, fontSize, x, y, w, h, color) {
