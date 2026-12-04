@@ -1072,6 +1072,8 @@ class Runtime {
       now: options.now || null,
       font: options.font || "auto",
       device: options.device || null,
+      // Simulates a start via "scriptable:///run/...?open=..." (a tap on the widget).
+      queryParameters: options.queryParameters || {},
     }
     this.options.widgetSizes = resolveWidgetSizes({
       ...options,
@@ -1194,6 +1196,16 @@ class Runtime {
       SFSymbol,
       Script,
       importModule,
+      // Stubs for the tap handling: the widget links to "scriptable:///run/..." and
+      // the script then opens the weather page with Safari.open().
+      URLScheme: {
+        forRunningScript: () => "scriptable:///run/Full-Weatherline-Widget",
+      },
+      Safari: {
+        open: (url) => console.log(`Safari.open(${url})`),
+        openInApp: async (url) => console.log(`Safari.openInApp(${url})`),
+      },
+      args: { queryParameters: runtime.options.queryParameters || {}, widgetParameter: null },
       config: {
         // The emulator renders the home screen widget, so runsInWidget is true and
         // the script uses widgetFamily (not its widgetPreview setting).
