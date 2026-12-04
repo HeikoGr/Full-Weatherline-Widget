@@ -279,7 +279,7 @@ const itemsLarge = [
 
   // The warning gets the wider column; "Update: 14:36" needs much less room.
   row,
-    column(220), left,  alerts,
+    column(210), left,  alerts,
     column(10),
     column(110), right, updatedtime,
 
