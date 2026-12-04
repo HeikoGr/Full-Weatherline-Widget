@@ -30,6 +30,35 @@ Full-Weatherline-Widget is a Scriptable weather widget for iPhone and iPad in al
 - Optional custom tap URL
 - Local desktop emulator for previewing changes
 
+## Sizes And Scenarios
+
+All pictures below were rendered with the local emulator (see [Local Emulator](#local-emulator))
+from mock weather data, so they are close to, but not exactly, what the iPhone shows.
+
+**Home screen: large, medium and small**
+
+<p align="center">
+  <img width="720" alt="Large, medium and small widget" src="./docs/images/sizes-home-screen.png">
+</p>
+
+**Lock screen: circular, rectangular and inline (above the clock)**
+
+<p align="center">
+  <img width="570" alt="Lock screen widgets" src="./docs/images/sizes-lock-screen.png">
+</p>
+
+**iPad: extra large with both charts side by side, here with a thunderstorm warning**
+
+<p align="center">
+  <img width="720" alt="Extra large iPad widget" src="./docs/images/size-ipad-extralarge.png">
+</p>
+
+**Weather scenarios: drizzle, snow and thunderstorm (medium), and the large widget at night**
+
+<p align="center">
+  <img width="720" alt="Mock weather scenarios" src="./docs/images/scenarios.png">
+</p>
+
 ## Requirements
 
 - Scriptable for iOS
