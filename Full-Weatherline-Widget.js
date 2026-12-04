@@ -157,7 +157,7 @@ const accentColor = new Color(palette.accent, 1)
 const nightColor = new Color(palette.night, 1)
 const linecolor = new Color(palette.line, 1)
 const rainColor = new Color(palette.rain, 1)
-const rainBarColor = new Color(palette.rain, 0.55)
+const rainBarColor = new Color(palette.rain, 0.9)
 
 // Shadow overlays — opacity is 0 when showShadows is false.
 const shadowOpacity = showShadows ? 1 : 0
@@ -195,7 +195,8 @@ const diagramSettings = {
     // Precipitation bars at the bottom of the hourly chart.
     rainBar: {
       maxHeight: 60,
-      maxWidth: 34,
+      // Slim bars: wide pale boxes looked like rendering errors.
+      maxWidth: 12,
       // Amount (mm per hour) that fills the full bar height. More is capped.
       fullScaleMm: 8,
     },
@@ -2380,11 +2381,6 @@ function renderHourlyDiagram(column, model) {
     linecolor
   )
 
-  // Draw the rain bars first, so lines and labels stay on top of them.
-  for (const point of model.points) {
-    drawRainBar(point.verticalX, point.precip, model.spacing)
-  }
-
   for (const point of model.points) {
     if (point.nextDelta != null) {
       drawTemperatureSegment(
@@ -2434,6 +2430,11 @@ function renderHourlyDiagram(column, model) {
       diagramSettings.hourly.labelHeight,
       point.isNightMode ? linecolor : accentColor
     )
+  }
+
+  // Rain bars last, so the thin hour line does not cut through them.
+  for (const point of model.points) {
+    drawRainBar(point.verticalX, point.precip, model.spacing)
   }
 
   if (hasBottomRule()) {
