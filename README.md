@@ -132,6 +132,12 @@ const lockLocation = false
   - `apple`: Apple's Weather app (`weather://`, not officially documented by Apple)
   - `none`: tapping just opens Scriptable
   - any other text with a scheme such as `https://...` is opened as it is
+
+  Web pages open in two steps: the tap starts the script in Scriptable (via a
+  `scriptable:///run/...?open=...` link), and the script opens the page in Safari. A web
+  address set directly on the widget only opened Scriptable on the iPhone. So the script
+  name in Scriptable must stay the same as when the widget was last refreshed.
+
 - lockLocation `false` (default) asks GPS on every update and falls back to the last known
   location if GPS fails. For this the widget needs location access: iOS Settings → Scriptable →
   Location → "While Using the App or Widgets".

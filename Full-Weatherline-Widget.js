@@ -632,24 +632,32 @@ let currentAlignment = alignLeft
  * ============================================================================
  */
 
-let finalWidget
-try {
-  finalWidget = await buildWidget()
-} catch (error) {
-  console.error(error)
-  finalWidget = buildErrorWidget(error)
-}
+// A tap on the widget starts this script with "?open=<weather page>" (see getWidgetLink).
+// Then we only open the page in Safari and build no widget.
+const pageToOpen = args.queryParameters ? args.queryParameters.open : null
 
-Script.setWidget(finalWidget)
+if (pageToOpen) {
+  Safari.open(pageToOpen)
+} else {
+  let finalWidget
+  try {
+    finalWidget = await buildWidget()
+  } catch (error) {
+    console.error(error)
+    finalWidget = buildErrorWidget(error)
+  }
 
-// Only show the preview when running inside the app, not on the home screen.
-if (!config.runsInWidget) {
-  // "accessoryCircular" -> presentAccessoryCircular(), "large" -> presentLarge(), ...
-  const presentMethod = "present" + widgetFamily.charAt(0).toUpperCase() + widgetFamily.slice(1)
-  if (typeof finalWidget[presentMethod] === "function") {
-    await finalWidget[presentMethod]()
-  } else {
-    await finalWidget.presentLarge()
+  Script.setWidget(finalWidget)
+
+  // Only show the preview when running inside the app, not on the home screen.
+  if (!config.runsInWidget) {
+    // "accessoryCircular" -> presentAccessoryCircular(), "large" -> presentLarge(), ...
+    const presentMethod = "present" + widgetFamily.charAt(0).toUpperCase() + widgetFamily.slice(1)
+    if (typeof finalWidget[presentMethod] === "function") {
+      await finalWidget[presentMethod]()
+    } else {
+      await finalWidget.presentLarge()
+    }
   }
 }
 Script.complete()
@@ -663,7 +671,7 @@ async function buildWidget() {
   await ensureLocationData()
   const tapUrl = getTapUrl()
   if (tapUrl) {
-    widget.url = tapUrl
+    widget.url = getWidgetLink(tapUrl)
   }
 
   if (widgetFamily === "small") {
@@ -823,6 +831,19 @@ function addConditionIcon(container, conditionId, isNightTime, size) {
 // "↑ 9°  ↓ 7°"
 function formatHighLow(day) {
   return "↑ " + Math.round(day.temp.max) + "°  ↓ " + Math.round(day.temp.min) + "°"
+}
+
+// The link the widget itself gets.
+// A web address set directly as widget.url only opened Scriptable on the iPhone, the
+// page itself never appeared. So the widget links to this script instead
+// ("scriptable:///run/<name>?open=<page>"). Scriptable handles its own links reliably,
+// starts the script, and the script opens the page with Safari.open() (see MAIN).
+// Other app links (e.g. "weather://") are set directly, Safari.open is only for websites.
+function getWidgetLink(pageUrl) {
+  if (!/^https?:\/\//i.test(pageUrl)) {
+    return pageUrl
+  }
+  return URLScheme.forRunningScript() + "?open=" + encodeURIComponent(pageUrl)
 }
 
 // URL for a tap on the widget, see the tapTarget setting.
